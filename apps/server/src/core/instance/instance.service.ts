@@ -13,7 +13,7 @@ import { Node } from '../node/entities/node.entity';
 import { Instance } from './entities/instance.entity';
 
 import { DeploymentService, IDeploymentDraft } from '../deployment/deployment.service';
-import { EventService } from '../event/event.service';
+import { EventService, IEventActor } from '../event/event.service';
 import { FitRefusal, VramLedgerService } from '../ledger/vram-ledger.service';
 import { NodeService } from '../node/node.service';
 import { InstanceAdmissionService } from './instance-admission.service';
@@ -90,8 +90,8 @@ export type EvictionPreviewer = (
 ) => Promise<IPlannedEviction[] | null>;
 
 export interface IInstanceChange {
-  /** Null where the deployment supervisor acted rather than a user. */
-  actorId: number | null;
+  /** Null where the deployment supervisor acted rather than a user or an API key. */
+  actor: IEventActor | null;
 
   reason: InstanceChangeReason;
 
@@ -139,8 +139,8 @@ export class InstanceService {
    * first, since a failed row counts as its node's share, and holds to no backoff: an operator pressing start is the
    * retry. A start that starts something clears the run of failed starts, so the deployment is no longer given up on.
    */
-  async start(deploymentId: number, actorId: number, makeRoom: RoomMaker | null = null): Promise<IStartOutcome> {
-    const change: IInstanceChange = { actorId, reason: InstanceChangeReason.BY_HAND };
+  async start(deploymentId: number, actor: IEventActor, makeRoom: RoomMaker | null = null): Promise<IStartOutcome> {
+    const change: IInstanceChange = { actor, reason: InstanceChangeReason.BY_HAND };
 
     const deployment = await this.deploymentService.findWithThrow(deploymentId);
 
@@ -152,7 +152,7 @@ export class InstanceService {
       instance => instance.instanceState === InstanceState.FAILED
     );
 
-    await this.takeDown(failed, { actorId, reason: InstanceChangeReason.INSTANCE_FAILED, note: REPLACING_FAILED_NOTE });
+    await this.takeDown(failed, { actor, reason: InstanceChangeReason.INSTANCE_FAILED, note: REPLACING_FAILED_NOTE });
 
     const outcome = await this.bringUp(deploymentId, change);
 
@@ -221,14 +221,14 @@ export class InstanceService {
   }
 
   /** An `always` deployment stopped here is brought up again by the deployment supervisor. */
-  async stop(deploymentId: number, actorId: number): Promise<void> {
+  async stop(deploymentId: number, actor: IEventActor): Promise<void> {
     const instances = await this.findByDeploymentId(deploymentId);
 
     if (instances.length === 0) {
       throw new BadRequestException(NOTHING_RUNNING_MESSAGE);
     }
 
-    await this.takeDown(instances, { actorId, reason: InstanceChangeReason.BY_HAND });
+    await this.takeDown(instances, { actor, reason: InstanceChangeReason.BY_HAND });
   }
 
   /**
@@ -282,7 +282,7 @@ export class InstanceService {
   }
 
   /** Checks capacity for all replacements before recording any restart requests. */
-  async requestRestart(deploymentId: number, actorId: number): Promise<boolean> {
+  async requestRestart(deploymentId: number, actor: IEventActor): Promise<boolean> {
     const deployment = await this.deploymentService.findWithThrow(deploymentId);
 
     if (!deployment.enabled) {
@@ -305,21 +305,21 @@ export class InstanceService {
       return false;
     }
 
-    await this.markForRestart(deployment, unmarked, actorId);
+    await this.markForRestart(deployment, unmarked, actor);
 
     this.announceChanged([deploymentId]);
 
     return true;
   }
 
-  async requestRestartAll(actorId: number): Promise<IFleetRestart> {
+  async requestRestartAll(actor: IEventActor): Promise<IFleetRestart> {
     const older = (await this.findOnOlderSettings()).filter(instance => instance.deployment?.enabled === true);
     const names = new Map(older.map(instance => [instance.deploymentId, instance.deployment?.name ?? '']));
     const outcome: IFleetRestart = { restarting: 0, refused: [] };
 
     for (const [deploymentId, deploymentName] of names) {
       try {
-        if (await this.requestRestart(deploymentId, actorId)) {
+        if (await this.requestRestart(deploymentId, actor)) {
           outcome.restarting++;
         }
       } catch (error: unknown) {
@@ -531,6 +531,13 @@ export class InstanceService {
     });
   }
 
+  findByKey(instanceKey: string): Promise<Instance | null> {
+    return this.instanceRepository.findOne({
+      where: { instanceKey },
+      relations: { deployment: { preset: true }, node: true },
+    });
+  }
+
   /** The columns routing reads, with no relation loaded, since it runs on every inference request. */
   findForRouting(deploymentId: number): Promise<Instance[]> {
     return this.instanceRepository.find({
@@ -649,15 +656,14 @@ export class InstanceService {
   }
 
   @Transactional()
-  private async markForRestart(deployment: Deployment, instances: Instance[], actorId: number): Promise<void> {
+  private async markForRestart(deployment: Deployment, instances: Instance[], actor: IEventActor): Promise<void> {
     await this.instanceRepository.update(
       { id: In(instances.map(instance => instance.id)), restartRequestedDate: IsNull() },
       { restartRequestedDate: new Date() }
     );
 
     await this.eventService.recordEvent(EventType.DEPLOYMENT_RESTART_REQUESTED, EventSeverity.INFO, {
-      actorType: EventPartyType.USER,
-      actorId: `${actorId}`,
+      ...actor,
       subjectType: EventPartyType.DEPLOYMENT,
       subjectId: `${deployment.id}`,
       message: `Requested restart of ${instances.length} ${instances.length === 1 ? 'instance' : 'instances'} of **${deployment.name}** with the latest settings`,
@@ -727,7 +733,7 @@ export class InstanceService {
   }
 
   /** An event the deployment supervisor records carries no actor, the way the rest of the system's own actions do. */
-  private actorOf(change: IInstanceChange): { actorType?: EventPartyType; actorId?: string } {
-    return change.actorId === null ? {} : { actorType: EventPartyType.USER, actorId: `${change.actorId}` };
+  private actorOf(change: IInstanceChange): Partial<IEventActor> {
+    return change.actor ?? {};
   }
 }

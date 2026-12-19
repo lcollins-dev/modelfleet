@@ -13,8 +13,6 @@ export const SpeechRequest = z.looseObject({
 });
 export type SpeechRequest = z.infer<typeof SpeechRequest>;
 
-export const SPEECH_STREAM_FORMAT_SSE = 'sse';
-
 export const TranscriptionResponse = z.looseObject({
   text: z.string(),
 });

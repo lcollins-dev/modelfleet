@@ -92,12 +92,15 @@ export class ContainerService {
     await this.docker.getContainer(containerId).start();
   }
 
-  /** Kills the backend if it has not exited within `graceSeconds`, and removes the container either way. */
-  async stopAndRemove(containerId: string, graceSeconds: number): Promise<void> {
+  /**
+   * Kills the backend if it has not exited within `graceSeconds`, else the grace period the container was created with,
+   * and removes the container either way.
+   */
+  async stopAndRemove(containerId: string, graceSeconds?: number): Promise<void> {
     const container = this.docker.getContainer(containerId);
 
     try {
-      await container.stop({ t: graceSeconds });
+      await container.stop(graceSeconds === undefined ? {} : { t: graceSeconds });
     } catch (error: unknown) {
       this.logger.debug({ error, containerId }, 'stopAndRemove(): The container was already stopped');
     }

@@ -14,14 +14,17 @@ import {
 import { AllowedRoles } from '../user/decorators/allowed-roles.decorator';
 import { GetUser } from '../user/decorators/user.decorator';
 import { ZodPipe } from '@/common/pipes/zod.pipe';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { User } from '@/core/user/entities/user.entity';
 
 import { InstanceAdminService } from './instance-admin.service';
 import { InstanceOutputAdminService } from './instance-output-admin.service';
+import { ApiEntryPointService } from '@/api/api-entry-point.service';
 
 import { withHeartbeat } from '@/common/sse';
 
+@EntryPoint(ApiEntryPointService)
 @Controller('api/v1/admin/deployment/:deploymentId/instance')
 @AllowedRoles(UserRoleId.SYSTEM_ADMIN)
 export class DeploymentInstanceAdminController {

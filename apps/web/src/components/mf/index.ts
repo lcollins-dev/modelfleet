@@ -29,6 +29,7 @@ export type { EventTableColumn } from './event/Table.vue';
 
 export { default as MfConfigurationField } from './configuration/Field.vue';
 export { default as MfConfigurationFields } from './configuration/Fields.vue';
+export { default as MfConfigurationDocument } from './configuration/Document.vue';
 export { default as MfConfigurationEditor } from './configuration/Editor.vue';
 export { default as MfEffectiveConfiguration } from './configuration/Effective.vue';
 export { default as MfPlacementField } from './configuration/Placement.vue';

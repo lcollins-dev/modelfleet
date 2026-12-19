@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** OpenAI's own types. A backend sending another is relayed with that type as written. */
-export enum BackendErrorType {
+export enum OpenAiErrorType {
   INVALID_REQUEST = 'invalid_request_error',
   AUTHENTICATION = 'authentication_error',
   PERMISSION = 'permission_error',
@@ -10,44 +10,44 @@ export enum BackendErrorType {
   SERVER = 'server_error',
 }
 
-export const BackendErrorBody = z.looseObject({
+export const OpenAiErrorBody = z.looseObject({
   message: z.string(),
   type: z.string(),
   param: z.string().nullish(),
   code: z.union([z.string(), z.number(), z.null()]).optional(),
 });
-export type BackendErrorBody = z.infer<typeof BackendErrorBody>;
+export type OpenAiErrorBody = z.infer<typeof OpenAiErrorBody>;
 
-export const BackendError = z.looseObject({ error: BackendErrorBody });
-export type BackendError = z.infer<typeof BackendError>;
+export const OpenAiError = z.looseObject({ error: OpenAiErrorBody });
+export type OpenAiError = z.infer<typeof OpenAiError>;
 
-export function backendError(
-  type: BackendErrorType,
+export function openAiError(
+  type: OpenAiErrorType,
   message: string,
   details: { param?: string; code?: string | number } = {}
-): BackendError {
+): OpenAiError {
   return { error: { type, message, param: details.param ?? null, code: details.code ?? null } };
 }
 
 /** The type to name where a backend failed without an error body of its own, so the status is all there is. */
-export function errorTypeForStatus(status: number): BackendErrorType {
+export function errorTypeForStatus(status: number): OpenAiErrorType {
   switch (status) {
     case 400:
-      return BackendErrorType.INVALID_REQUEST;
+      return OpenAiErrorType.INVALID_REQUEST;
 
     case 401:
-      return BackendErrorType.AUTHENTICATION;
+      return OpenAiErrorType.AUTHENTICATION;
 
     case 403:
-      return BackendErrorType.PERMISSION;
+      return OpenAiErrorType.PERMISSION;
 
     case 404:
-      return BackendErrorType.NOT_FOUND;
+      return OpenAiErrorType.NOT_FOUND;
 
     case 429:
-      return BackendErrorType.RATE_LIMIT;
+      return OpenAiErrorType.RATE_LIMIT;
 
     default:
-      return BackendErrorType.SERVER;
+      return OpenAiErrorType.SERVER;
   }
 }

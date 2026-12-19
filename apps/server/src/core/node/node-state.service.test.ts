@@ -86,4 +86,25 @@ describe('NodeStateService', () => {
     expect(nodeStateService.getObserved(NODE_ID)).toBeNull();
     expect(nodeStateService.getDesiredState(NODE_ID)).toEqual({ instances: [], generation: 0 });
   });
+
+  it("reads an instance's start time back from the node's live report", () => {
+    vi.useFakeTimers({ now: new Date('2026-08-20T12:00:00.000Z') });
+
+    nodeStateService.replaceObserved(NODE_ID, {
+      desiredGeneration: 1,
+      instances: [{ ...report([KEY_A]).instances[0], uptimeMs: 60_000 }],
+    });
+
+    expect(nodeStateService.getStartedDate(NODE_ID, KEY_A)).toEqual(new Date('2026-08-20T11:59:00.000Z'));
+
+    vi.useRealTimers();
+  });
+
+  it('reads no start time for an instance the node has not reported an uptime for', () => {
+    nodeStateService.replaceObserved(NODE_ID, report([KEY_A]));
+
+    expect(nodeStateService.getStartedDate(NODE_ID, KEY_A)).toBeNull();
+    expect(nodeStateService.getStartedDate(NODE_ID, KEY_B)).toBeNull();
+    expect(nodeStateService.getStartedDate(OTHER_NODE_ID, KEY_A)).toBeNull();
+  });
 });

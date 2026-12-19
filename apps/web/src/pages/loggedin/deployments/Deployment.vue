@@ -15,6 +15,13 @@
       <div class="flex flex-wrap items-center gap-2">
         <mf-licence-tag :licence="deployment.modelLicence" />
 
+        <ui-button :to="`/deployments/create?from=${deployment.id}`">
+          <template #icon>
+            <icon-file-copy class="size-4" />
+          </template>
+          Duplicate
+        </ui-button>
+
         <ui-button :to="`/deployments/${deployment.id}/configuration`">
           <template #icon>
             <icon-edit class="size-4" />
@@ -66,7 +73,15 @@
         Instances are restarting with the latest settings.
       </ui-notice>
 
-      <ui-notice v-if="makingRoom" type="info" title="Making room for this deployment" data-testid="making-room">
+      <ui-notice v-if="!deployment.placed" type="warning" title="Placement needed" data-testid="placement-needed">
+        Choose devices for this deployment. It can't start until you do.
+
+        <template #action>
+          <ui-button type="primary" :to="`/deployments/${deployment.id}/configuration`">Choose Placement</ui-button>
+        </template>
+      </ui-notice>
+
+      <ui-notice v-else-if="makingRoom" type="info" title="Making room for this deployment" data-testid="making-room">
         Idle instances are stopping. This deployment will start when memory is available.
       </ui-notice>
 
@@ -314,6 +329,7 @@ import { useNow } from '@vueuse/core';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watchEffect } from 'vue';
 import { useRoute } from 'vue-router';
 import IconEdit from '~icons/material-symbols/edit-outline-rounded';
+import IconFileCopy from '~icons/material-symbols/file-copy-outline-rounded';
 import IconHourglassTop from '~icons/material-symbols/hourglass-top-outline-rounded';
 import IconPlayArrow from '~icons/material-symbols/play-arrow-outline-rounded';
 import IconPowerSettingsNew from '~icons/material-symbols/power-settings-new-outline-rounded';

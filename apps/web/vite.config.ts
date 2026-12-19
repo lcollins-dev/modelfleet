@@ -25,6 +25,8 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api/v1': `http://localhost:${serverPort}`,
+      // A pattern, since a prefix would also send the console's own routes that start with /mcp to the server.
+      '^/mcp(/|$)': `http://localhost:${serverPort}`,
     },
   },
 });

@@ -17,6 +17,7 @@ import {
 
 import { InstanceAdminService } from './instance-admin.service';
 import { DeploymentService } from '@/core/deployment/deployment.service';
+import { IEventActor } from '@/core/event/event.service';
 import { GpuService } from '@/core/gpu/gpu.service';
 import { INodePlacement } from '@/core/instance/instance-launch.service';
 import { InstanceService } from '@/core/instance/instance.service';
@@ -28,7 +29,8 @@ import { SupervisorPolicyService } from '@/core/supervisor/supervisor-policy.ser
 import { TelemetryService } from '@/core/telemetry/telemetry.service';
 
 import { buildDeployment, TEST_DEPLOYMENT_ID } from '@/test/deployment.factory';
-import { buildInstance, buildObservedInstance, TEST_DEVICE_KEY, TEST_INSTANCE_KEY } from '@/test/instance.factory';
+import { TEST_USER_ACTOR } from '@/test/event-actor.factory';
+import { buildInstance, TEST_DEVICE_KEY, TEST_INSTANCE_KEY } from '@/test/instance.factory';
 import { buildNode, TEST_NODE_ID } from '@/test/node.factory';
 
 const TOO_LARGE: IFitReport = {
@@ -100,7 +102,7 @@ describe('InstanceAdminService', () => {
     findWithThrow: ReturnType<typeof vi.fn>;
     getState: ReturnType<typeof vi.fn>;
   };
-  let nodeStateService: { getObserved: ReturnType<typeof vi.fn> };
+  let nodeStateService: { getStartedDate: ReturnType<typeof vi.fn> };
   let deploymentSupervisorService: {
     factsFor: ReturnType<typeof vi.fn>;
     startByHand: ReturnType<typeof vi.fn>;
@@ -176,11 +178,11 @@ describe('InstanceAdminService', () => {
       getState: vi.fn().mockReturnValue(NodeState.ONLINE),
     };
 
-    nodeStateService = { getObserved: vi.fn().mockReturnValue(null) };
+    nodeStateService = { getStartedDate: vi.fn().mockReturnValue(null) };
     deploymentSupervisorService = {
-      startByHand: vi.fn(async (deploymentId: number, actorId: number) => ({
+      startByHand: vi.fn(async (deploymentId: number, actor: IEventActor) => ({
         evicting: [],
-        ...(await (instanceService.start as (id: number, actor: number) => Promise<object>)(deploymentId, actorId)),
+        ...(await (instanceService.start as (id: number, actor: IEventActor) => Promise<object>)(deploymentId, actor)),
       })),
       planEvictions: vi.fn(() => Promise.resolve(null)),
       factsFor: vi.fn().mockReturnValue({
@@ -301,15 +303,12 @@ describe('InstanceAdminService', () => {
     });
   });
 
-  it("reads the start time back from the node's live report", async () => {
-    nodeStateService.getObserved.mockReturnValue({
-      desiredGeneration: 1,
-      instances: [buildObservedInstance({ uptimeMs: 60_000 })],
-      reportedDate: REPORTED_DATE,
-    });
+  it("answers the start time the node's live report gives the instance", async () => {
+    nodeStateService.getStartedDate.mockReturnValue(new Date('2026-08-20T11:59:00.000Z'));
 
     const response = await instanceAdminService.getDeploymentInstances(TEST_DEPLOYMENT_ID);
 
+    expect(nodeStateService.getStartedDate).toHaveBeenCalledWith(TEST_NODE_ID, TEST_INSTANCE_KEY);
     expect(response.instances[0].startedDate).toEqual(new Date('2026-08-20T11:59:00.000Z'));
   });
 
@@ -673,12 +672,15 @@ describe('InstanceAdminService', () => {
     instanceService.previewPlacements.mockResolvedValue({
       placements: [],
       replicas: 1,
-      problem: "Choose one node's CPU or one or more GPUs",
+      problem: 'No devices are selected for this deployment. Choose devices in the deployment settings',
     });
 
     const response = await instanceAdminService.getDeploymentInstances(TEST_DEPLOYMENT_ID);
 
-    expect(response.placement).toEqual({ nodes: [], problem: "Choose one node's CPU or one or more GPUs" });
+    expect(response.placement).toEqual({
+      nodes: [],
+      problem: 'No devices are selected for this deployment. Choose devices in the deployment settings',
+    });
   });
 
   describe('measured figures', () => {
@@ -873,9 +875,9 @@ describe('InstanceAdminService', () => {
   it('passes an operator confirmation through to the start', async () => {
     deploymentSupervisorService.startByHand.mockResolvedValue({ started: [], refused: [], evicting: [] });
 
-    await instanceAdminService.startDeployment(TEST_DEPLOYMENT_ID, 1, true);
+    await instanceAdminService.startDeployment(TEST_DEPLOYMENT_ID, 7, true);
 
-    expect(deploymentSupervisorService.startByHand).toHaveBeenCalledWith(TEST_DEPLOYMENT_ID, 1, true);
+    expect(deploymentSupervisorService.startByHand).toHaveBeenCalledWith(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR, true);
   });
 
   it('reports what a start created and the nodes it passed over', async () => {

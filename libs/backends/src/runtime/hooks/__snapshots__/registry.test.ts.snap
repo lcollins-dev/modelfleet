@@ -1,0 +1,335 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the 'kokoro' definition > names the image a CPU-only placement runs and the one a pinned card runs 1`] = `
+{
+  "cpu": "ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0",
+  "cuda": "ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0",
+}
+`;
+
+exports[`the 'kokoro' definition > renders the same container from a fixed input 1`] = `
+{
+  "command": [],
+  "devices": [
+    {
+      "deviceKey": "GPU-11111111-2222-3333-4444-555555555555",
+    },
+  ],
+  "entrypoint": [
+    "/app/entrypoint.sh",
+  ],
+  "environment": {
+    "API_LOG_LEVEL": "INFO",
+    "DOWNLOAD_MODEL": "false",
+    "MODEL_AUTO_UNLOAD_TIMEOUT_SECONDS": "0",
+    "MODEL_DIR": "/models",
+    "PORT": "8880",
+  },
+  "image": "ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0",
+  "labels": {
+    "modelfleet.backend": "kokoro",
+    "modelfleet.instance": "inst_01hq9v",
+  },
+  "mounts": [
+    {
+      "containerPath": "/models/v1_0",
+      "hostPath": "/srv/models/Kokoro-82M",
+      "readOnly": true,
+    },
+  ],
+  "port": 8880,
+  "readiness": {
+    "probe": {
+      "body": {
+        "equals": "healthy",
+        "path": "status",
+      },
+      "method": "GET",
+      "passStatuses": [
+        200,
+      ],
+      "path": "/health",
+    },
+    "startTimeoutMs": 600000,
+  },
+  "sharedMemoryBytes": 67108864,
+  "stopGraceSeconds": 10,
+}
+`;
+
+exports[`the 'llama.cpp' definition > names the image a CPU-only placement runs and the one a pinned card runs 1`] = `
+{
+  "cpu": "ghcr.io/ggml-org/llama.cpp:server-v1.2.0",
+  "cuda": "ghcr.io/ggml-org/llama.cpp:server-cuda-v1.2.0",
+}
+`;
+
+exports[`the 'llama.cpp' definition > renders the same container from a fixed input 1`] = `
+{
+  "command": [
+    "--model",
+    "/models/model.gguf",
+    "--alias",
+    "chat-8b",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8080",
+    "--no-webui",
+    "--offline",
+    "--ctx-size",
+    "8192",
+    "--parallel",
+    "4",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "f16",
+    "--cache-type-v",
+    "f16",
+    "--flash-attn",
+    "on",
+    "--jinja",
+    "--mirostat",
+    "2",
+  ],
+  "devices": [
+    {
+      "deviceKey": "GPU-11111111-2222-3333-4444-555555555555",
+    },
+  ],
+  "environment": {
+    "CUDA_VISIBLE_DEVICES": "GPU-11111111-2222-3333-4444-555555555555",
+  },
+  "image": "ghcr.io/ggml-org/llama.cpp:server-cuda-v1.2.0",
+  "labels": {
+    "modelfleet.backend": "llama.cpp",
+    "modelfleet.instance": "inst_01hq9v",
+  },
+  "mounts": [
+    {
+      "containerPath": "/models/model.gguf",
+      "hostPath": "/srv/models/llama-3-8b/model.gguf",
+      "readOnly": true,
+    },
+  ],
+  "port": 8080,
+  "readiness": {
+    "probe": {
+      "body": {
+        "equals": "ok",
+        "path": "status",
+      },
+      "method": "GET",
+      "passStatuses": [
+        200,
+      ],
+      "path": "/health",
+    },
+    "startTimeoutMs": 600000,
+  },
+  "sharedMemoryBytes": 1073741824,
+  "stopGraceSeconds": 30,
+}
+`;
+
+exports[`the 'vllm' definition > names the image a CPU-only placement runs and the one a pinned card runs 1`] = `
+{
+  "cpu": undefined,
+  "cuda": "vllm/vllm-openai:v0.35.0",
+}
+`;
+
+exports[`the 'vllm' definition > renders the same container from a fixed input 1`] = `
+{
+  "command": [
+    "/models/whisper-large-v3",
+    "--served-model-name",
+    "whisper",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8000",
+    "--tensor-parallel-size",
+    "2",
+    "--gpu-memory-utilization",
+    "0.92",
+  ],
+  "devices": [
+    {
+      "deviceKey": "GPU-11111111-2222-3333-4444-555555555555",
+    },
+    {
+      "deviceKey": "GPU-66666666-7777-8888-9999-000000000000",
+    },
+  ],
+  "environment": {
+    "DO_NOT_TRACK": "1",
+    "HF_HUB_OFFLINE": "1",
+    "VLLM_ENGINE_READY_TIMEOUT_S": "600",
+    "VLLM_MAX_AUDIO_CLIP_FILESIZE_MB": "50",
+    "VLLM_NO_USAGE_STATS": "1",
+  },
+  "image": "vllm/vllm-openai:v0.35.0",
+  "labels": {
+    "modelfleet.backend": "vllm",
+    "modelfleet.instance": "inst_01hq9v",
+  },
+  "mounts": [
+    {
+      "containerPath": "/models/whisper-large-v3",
+      "hostPath": "/srv/models/huggingface/openai/whisper-large-v3",
+      "readOnly": true,
+    },
+  ],
+  "port": 8000,
+  "readiness": {
+    "probe": {
+      "method": "GET",
+      "passStatuses": [
+        200,
+      ],
+      "path": "/health",
+    },
+    "startTimeoutMs": 600000,
+  },
+  "sharedMemoryBytes": 1073741824,
+  "stopGraceSeconds": 30,
+}
+`;
+
+exports[`the 'vllm-omni' definition > names the image a CPU-only placement runs and the one a pinned card runs 1`] = `
+{
+  "cpu": undefined,
+  "cuda": "vllm/vllm-omni:v0.34.0",
+}
+`;
+
+exports[`the 'vllm-omni' definition > renders the same container from a fixed input 1`] = `
+{
+  "command": [
+    "/models/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+    "--omni",
+    "--served-model-name",
+    "qwen-tts",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8000",
+    "--init-timeout",
+    "900",
+    "--stage-overrides",
+    "{"0":{"gpu_memory_utilization":0.25},"1":{"gpu_memory_utilization":0.25}}",
+  ],
+  "devices": [
+    {
+      "deviceKey": "GPU-11111111-2222-3333-4444-555555555555",
+    },
+  ],
+  "entrypoint": [
+    "vllm",
+    "serve",
+  ],
+  "environment": {
+    "DO_NOT_TRACK": "1",
+    "HF_HUB_OFFLINE": "1",
+    "VLLM_MAX_AUDIO_CLIP_FILESIZE_MB": "50",
+    "VLLM_NO_USAGE_STATS": "1",
+  },
+  "image": "vllm/vllm-omni:v0.34.0",
+  "labels": {
+    "modelfleet.backend": "vllm-omni",
+    "modelfleet.instance": "inst_01hq9v",
+  },
+  "mounts": [
+    {
+      "containerPath": "/models/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+      "hostPath": "/srv/models/huggingface/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+      "readOnly": true,
+    },
+  ],
+  "port": 8000,
+  "readiness": {
+    "probe": {
+      "method": "GET",
+      "passStatuses": [
+        200,
+      ],
+      "path": "/health",
+    },
+    "startTimeoutMs": 900000,
+  },
+  "sharedMemoryBytes": 1073741824,
+  "stopGraceSeconds": 30,
+}
+`;
+
+exports[`the 'whisper.cpp' definition > names the image a CPU-only placement runs and the one a pinned card runs 1`] = `
+{
+  "cpu": "ghcr.io/ggml-org/whisper.cpp:main-96ec4d9823e9d0211944172da35f9f29134af990",
+  "cuda": "ghcr.io/ggml-org/whisper.cpp:main-cuda-96ec4d9823e9d0211944172da35f9f29134af990",
+}
+`;
+
+exports[`the 'whisper.cpp' definition > renders the same container from a fixed input 1`] = `
+{
+  "command": [
+    "--model",
+    "/models/ggml-large-v3.bin",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8080",
+    "--inference-path",
+    "/v1/audio/transcriptions",
+    "--convert",
+    "--tmp-dir",
+    "/tmp",
+    "--vad-model",
+    "/app/models/for-tests-silero-v6.2.0-ggml.bin",
+    "--language",
+    "auto",
+    "--threads",
+    "8",
+    "--no-fallback",
+  ],
+  "devices": [
+    {
+      "deviceKey": "GPU-11111111-2222-3333-4444-555555555555",
+    },
+  ],
+  "entrypoint": [
+    "whisper-server",
+  ],
+  "environment": {},
+  "image": "ghcr.io/ggml-org/whisper.cpp:main-cuda-96ec4d9823e9d0211944172da35f9f29134af990",
+  "labels": {
+    "modelfleet.backend": "whisper.cpp",
+    "modelfleet.instance": "inst_01hq9v",
+  },
+  "mounts": [
+    {
+      "containerPath": "/models/ggml-large-v3.bin",
+      "hostPath": "/srv/models/ggml-large-v3.bin",
+      "readOnly": true,
+    },
+  ],
+  "port": 8080,
+  "readiness": {
+    "probe": {
+      "body": {
+        "equals": "ok",
+        "path": "status",
+      },
+      "method": "GET",
+      "passStatuses": [
+        200,
+      ],
+      "path": "/health",
+    },
+    "startTimeoutMs": 600000,
+  },
+  "sharedMemoryBytes": 67108864,
+  "stopGraceSeconds": 10,
+}
+`;

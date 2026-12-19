@@ -1,0 +1,116 @@
+import { BackendField, BackendFieldType, BackendGroup } from '../../../../configuration';
+
+// Each list is the pinned image's, so moving the pin means refreshing them.
+const QUANTIZATION_METHODS = [
+  'awq',
+  'auto_awq',
+  'awq_marlin',
+  'gptq',
+  'auto_gptq',
+  'gptq_marlin',
+  'compressed-tensors',
+  'fp8',
+  'fp8_per_tensor',
+  'fp8_per_block',
+  'fp8_per_channel',
+  'int8_per_channel_weight_only',
+  'mxfp4',
+  'mxfp8',
+  'nvfp4_per_token',
+  'nvfp4_weight_only',
+  'mxfp4_hadamard32',
+  'lut_b_moe',
+  'w4afp8',
+  'gpt_oss_mxfp4',
+  'deepseek_v4_fp8',
+  'modelopt',
+  'modelopt_fp4',
+  'modelopt_mxfp8',
+  'modelopt_mixed',
+  'modelopt_int8',
+  'experts_int8',
+  'moe_wna16',
+  'humming',
+  'quark',
+  'torchao',
+  'inc',
+  'inkling2',
+  'online',
+];
+
+const TOKENIZER_MODES = [
+  'auto',
+  'hf',
+  'mistral',
+  'deepseek_v32',
+  'deepseek_v4',
+  'glm5_next',
+  'hy_v4',
+  'kimi_k3',
+  'inkling',
+  'cohere',
+  'alpamayo2_super',
+];
+
+const GROUP = 'loading';
+
+export const loadingGroup: BackendGroup = { group: GROUP, label: 'Model loading' };
+
+export const loadingFields: BackendField[] = [
+  {
+    name: 'dtype',
+    flag: '--dtype',
+    label: 'Data type',
+    description: 'Weight precision. Auto uses the model value.',
+    group: GROUP,
+    type: BackendFieldType.CHOICE,
+    choices: ['auto', 'half', 'float16', 'bfloat16', 'float32'],
+  },
+  {
+    name: 'quantization',
+    flag: '--quantization',
+    aliases: ['-q'],
+    label: 'Quantisation',
+    description: 'Weight quantisation method.',
+    group: GROUP,
+    type: BackendFieldType.CHOICE,
+    choices: QUANTIZATION_METHODS,
+  },
+  {
+    name: 'trustRemoteCode',
+    flag: '--trust-remote-code',
+    aliases: ['--no-trust-remote-code'],
+    label: 'Trust remote code',
+    description: "Runs Python code from the model's folder inside the container. Enable only if you trust its source.",
+    group: GROUP,
+    type: BackendFieldType.BOOLEAN,
+  },
+  {
+    name: 'tokenizerMode',
+    flag: '--tokenizer-mode',
+    label: 'Tokenizer mode',
+    description: 'Tokenizer implementation; follow the model card.',
+    group: GROUP,
+    type: BackendFieldType.CHOICE,
+    choices: TOKENIZER_MODES,
+  },
+  {
+    name: 'configFormat',
+    flag: '--config-format',
+    label: 'Config format',
+    description: 'Use mistral with Tokenizer mode mistral for models that only ship Mistral files.',
+    group: GROUP,
+    type: BackendFieldType.CHOICE,
+    choices: ['auto', 'hf', 'mistral'],
+  },
+  {
+    name: 'safetensorsLoadStrategy',
+    flag: '--safetensors-load-strategy',
+    label: 'Weight loading',
+    description:
+      'Lazy maps files; eager and prefetch use RAM to load faster from network storage. Torchao loads torchao checkpoints.',
+    group: GROUP,
+    type: BackendFieldType.CHOICE,
+    choices: ['lazy', 'eager', 'prefetch', 'torchao'],
+  },
+];

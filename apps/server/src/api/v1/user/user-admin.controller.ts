@@ -16,10 +16,13 @@ import {
 
 import { AllowedRoles } from './decorators/allowed-roles.decorator';
 import { ZodPipe } from '@/common/pipes/zod.pipe';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { UserAdminService } from './user-admin.service';
+import { ApiEntryPointService } from '@/api/api-entry-point.service';
 import { UserService } from '@/core/user/user.service';
 
+@EntryPoint(ApiEntryPointService)
 @Controller('api/v1/admin/user')
 @AllowedRoles(UserRoleId.USER_ADMIN)
 export class UserAdminController {

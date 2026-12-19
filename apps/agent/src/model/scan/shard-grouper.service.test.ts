@@ -39,28 +39,4 @@ describe('ShardGrouperService', () => {
       expect(shardGrouperService.siblingName('qwen.gguf', '.gguf', 2)).toBe('qwen.gguf');
     });
   });
-
-  describe('memberName', () => {
-    it('writes each member of a set with the numbering zero-padded to five digits, as llama.cpp does', () => {
-      const shardName = { base: 'qwen-Q4_K_M', index: 1, total: 12 };
-
-      expect(shardGrouperService.memberName({ ...shardName, index: 11 }, '.gguf')).toBe(
-        'qwen-Q4_K_M-00011-of-00012.gguf'
-      );
-    });
-
-    it('writes the numbering and the suffix in lower case whatever the base', () => {
-      expect(shardGrouperService.memberName({ base: 'QWEN', index: 2, total: 3 }, '.gguf')).toBe(
-        'QWEN-00002-of-00003.gguf'
-      );
-    });
-
-    it('reads back what it writes', () => {
-      const shardName = { base: 'qwen', index: 3, total: 3 };
-
-      expect(shardGrouperService.parseName(shardGrouperService.memberName(shardName, '.gguf'), '.gguf')).toEqual(
-        shardName
-      );
-    });
-  });
 });

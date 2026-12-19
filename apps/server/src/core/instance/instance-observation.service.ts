@@ -95,7 +95,7 @@ export class InstanceObservationService implements OnModuleInit, OnModuleDestroy
 
     await this.instanceService.takeDown(
       instances.filter(instance => overran.has(instance.instanceKey)),
-      { actorId: null, reason: InstanceChangeReason.LAUNCH_OVERRAN, note: OVERRAN_NOTE }
+      { actor: null, reason: InstanceChangeReason.LAUNCH_OVERRAN, note: OVERRAN_NOTE }
     );
   }
 

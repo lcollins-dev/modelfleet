@@ -4,14 +4,17 @@ import { Request, Response } from 'express';
 import { BackendOperation } from '@libs/backends';
 
 import { GetApiKey } from '../../auth/api-key.decorator';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { ApiKey } from '@/core/api-key/entities/api-key.entity';
 
+import { GatewayEntryPointService } from '../../gateway-entry-point.service';
 import { AudioService } from './audio.service';
 
 import { GATEWAY_ROUTE_PREFIX } from '../../gateway-routes';
 import { IAudioModelList, IVoiceList } from './audio-lists';
 
+@EntryPoint(GatewayEntryPointService)
 @Controller(`${GATEWAY_ROUTE_PREFIX}/audio`)
 export class AudioController {
   constructor(private readonly audioService: AudioService) {}

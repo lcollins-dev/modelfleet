@@ -36,6 +36,19 @@ export interface IPinnedGpu {
   deviceKey: string;
 }
 
+export const placementNodeId = z.int({ error: 'must be a node id' }).min(1);
+
+export const pinnedGpu = z.strictObject({
+  nodeId: placementNodeId,
+  deviceKey: z.string({ error: 'must be a device key' }).min(1).max(128),
+}) satisfies z.ZodType<IPinnedGpu>;
+
+export const fleetPlacement = z.strictObject({
+  nodeIds: z.array(placementNodeId).optional(),
+  gpus: z.array(pinnedGpu).optional(),
+});
+export type FleetPlacement = z.infer<typeof fleetPlacement>;
+
 export const configurationText = () => text(0, MAX_DOCUMENT_LENGTH);
 
 export enum ConfigurationSource {
@@ -72,3 +85,5 @@ export const EffectiveConfigurationDto = z.object({
   configuration: configurationDocument,
 });
 export type EffectiveConfigurationDto = z.infer<typeof EffectiveConfigurationDto>;
+
+export * from './authored-document';

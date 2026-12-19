@@ -146,7 +146,7 @@ describe('agentModelInventorySchema', () => {
           ...INVENTORY.models[0],
           task: ModelTask.TRANSCRIPTION,
           licence: { id: 'other', name: 'fish-audio-research', link: 'https://example.com/LICENSE' },
-          modalities: [ProjectorModality.VISION, ProjectorModality.AUDIO],
+          modalities: [ProjectorModality.VISION, ProjectorModality.AUDIO, ProjectorModality.SPEECH],
         },
       ],
     });
@@ -245,6 +245,12 @@ describe('ggufMetadataSchema', () => {
   it('accepts a pattern as an interval or a per-layer list', () => {
     expect(ggufMetadataSchema.safeParse({ ...METADATA, slidingWindowPattern: 4 }).success).toBe(true);
     expect(ggufMetadataSchema.safeParse({ ...METADATA, slidingWindowPattern: [1, 0] }).success).toBe(true);
+  });
+
+  it('takes a type for each encoder and the codec of a projector that sees, hears and speaks', () => {
+    const projectorTypes = ['lfm3vl', 'lfm3a', 'lfm3a_gen'];
+
+    expect(ggufMetadataSchema.safeParse({ ...METADATA, projectorTypes }).success).toBe(true);
   });
 
   it('refuses a layer list longer than any model has layers', () => {

@@ -16,6 +16,14 @@ import { ConfigService } from '@/config/config.service';
 const NODE_MISSING_MESSAGE = 'This node does not exist';
 const NODE_NAME_TAKEN_MESSAGE = 'A node with this name already exists';
 
+export const NODE_OFFLINE_MESSAGE = 'This node is offline';
+
+const NODE_UNAVAILABLE_MESSAGES: Record<Exclude<NodeState, NodeState.ONLINE>, string> = {
+  [NodeState.REGISTERED]: 'The agent on this node has not connected yet',
+  [NodeState.OFFLINE]: NODE_OFFLINE_MESSAGE,
+  [NodeState.DISABLED]: 'This node is disabled',
+};
+
 const SECRET_PREFIX = 'mfn_';
 const SECRET_BYTES = 32;
 
@@ -199,6 +207,12 @@ export class NodeService {
     }
 
     return node.lastSeenDate > this.getOfflineCutoff() ? NodeState.ONLINE : NodeState.OFFLINE;
+  }
+
+  getUnavailableReason(node: Node): string | null {
+    const state = this.getState(node);
+
+    return state === NodeState.ONLINE ? null : NODE_UNAVAILABLE_MESSAGES[state];
   }
 
   /** A heartbeat older than this leaves its node offline. */

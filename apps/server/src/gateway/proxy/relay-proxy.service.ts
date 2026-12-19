@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 
 import { RelayErrorCode } from '@libs/agent-protocol';
 import { BackendOperation } from '@libs/backends';
-import { BackendError, BackendErrorType, backendError } from '@libs/backends/openai';
+import { OpenAiError, OpenAiErrorType, openAiError } from '@libs/backends/openai';
 
 import { ApiKey } from '@/core/api-key/entities/api-key.entity';
 import { Deployment } from '@/core/deployment/entities/deployment.entity';
@@ -242,7 +242,7 @@ export class RelayProxyService {
   }
 
   /** Says what an operator would change where the refusal knows it, since it is the whole of what the caller is told. */
-  private refusalError(name: string, acquired: IAcquireResult): BackendError {
+  private refusalError(name: string, acquired: IAcquireResult): OpenAiError {
     const problem = this.sentence(acquired.problem);
 
     switch (acquired.refusal) {
@@ -282,8 +282,8 @@ export class RelayProxyService {
     }
   }
 
-  private refused(message: string, code: string): BackendError {
-    return backendError(BackendErrorType.SERVER, message, { code });
+  private refused(message: string, code: string): OpenAiError {
+    return openAiError(OpenAiErrorType.SERVER, message, { code });
   }
 
   /** Leads with a space, so an absent problem leaves the message it follows as it was. */
@@ -416,8 +416,8 @@ export class RelayProxyService {
     return new OpenAiHttpException(HttpStatus.BAD_GATEWAY, this.unreachable(name));
   }
 
-  private unreachable(name: string): BackendError {
-    return backendError(BackendErrorType.SERVER, `The model '${name}' could not be reached. Try again later.`, {
+  private unreachable(name: string): OpenAiError {
+    return openAiError(OpenAiErrorType.SERVER, `The model '${name}' could not be reached. Try again later.`, {
       code: 'model_unreachable',
     });
   }
@@ -451,13 +451,9 @@ export class RelayProxyService {
       HttpStatus.BAD_GATEWAY,
       unreachable
         ? this.unreachable(name)
-        : backendError(
-            BackendErrorType.SERVER,
-            `The model '${name}' answered with a response that could not be read.`,
-            {
-              code: 'invalid_model_response',
-            }
-          )
+        : openAiError(OpenAiErrorType.SERVER, `The model '${name}' answered with a response that could not be read.`, {
+            code: 'invalid_model_response',
+          })
     );
   }
 

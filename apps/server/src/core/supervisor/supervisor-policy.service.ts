@@ -1,10 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import ms from 'ms';
 
+import { FleetKey } from '@libs/backends';
 import { ActivationPolicy, ConfigurationDocument, ResidencyRule } from '@libs/dto';
 import { durationValue } from '@libs/runtime';
-
-const IDLE_TIMEOUT_KEY = 'idleTimeout';
 
 const BACKOFF_BASE_MS = 30_000;
 const BACKOFF_MAX_MS = 600_000;
@@ -133,7 +132,7 @@ export class SupervisorPolicyService {
 
   /** Falls back to the configured default where the document names no duration this can read. */
   idleTimeoutMsFor(configuration: ConfigurationDocument, fallbackMs: number): number {
-    const declared = durationValue().safeParse(configuration[IDLE_TIMEOUT_KEY]);
+    const declared = durationValue().safeParse(configuration[FleetKey.IDLE_TIMEOUT]);
     const timeout = declared.success ? ms(declared.data) : Number.NaN;
 
     return Number.isFinite(timeout) && timeout > 0 ? timeout : fallbackMs;

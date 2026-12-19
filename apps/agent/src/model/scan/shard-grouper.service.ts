@@ -101,11 +101,6 @@ export class ShardGrouperService {
     return `${gap.base} is missing shard ${gap.missing.join(', ')} of ${String(gap.expected)}, so it is not reported`;
   }
 
-  /** Lowercase throughout, as llama.cpp derives a set's members from its first shard's name. */
-  memberName(shardName: IShardName, suffix: string): string {
-    return `${shardName.base}-${this.pad(shardName.index)}-of-${this.pad(shardName.total)}${suffix}`;
-  }
-
   /** Keeps the name's own case, since `parseName` matches any. A name without numbering comes back unchanged. */
   siblingName(name: string, suffix: string, index: number): string {
     return name.replace(this.patternFor(suffix), `$<base>-${this.pad(index)}$<rest>`);

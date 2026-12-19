@@ -33,16 +33,16 @@ describe('ConfigurationValueService', () => {
     it('matches a nested mapping written in another key order', () => {
       expect(
         configurationValueService.isEqual(
-          { nodeIds: [1, 2], spreadAcrossNodes: true },
-          { spreadAcrossNodes: true, nodeIds: [1, 2] }
+          { nodeIds: [1, 2], gpus: [{ nodeId: 1, deviceKey: 'GPU-a' }] },
+          { gpus: [{ nodeId: 1, deviceKey: 'GPU-a' }], nodeIds: [1, 2] }
         )
       ).toBe(true);
     });
 
     it('separates a nested mapping that gained a key', () => {
-      expect(configurationValueService.isEqual({ nodeIds: [1] }, { nodeIds: [1], spreadAcrossNodes: true })).toBe(
-        false
-      );
+      expect(
+        configurationValueService.isEqual({ nodeIds: [1] }, { nodeIds: [1], gpus: [{ nodeId: 1, deviceKey: 'GPU-a' }] })
+      ).toBe(false);
     });
 
     it('keeps the order of a list, since a list is one value', () => {

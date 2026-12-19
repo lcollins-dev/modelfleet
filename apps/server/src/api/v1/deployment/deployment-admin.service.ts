@@ -13,12 +13,14 @@ import {
   PresetSwapResponseDto,
   RestartDeploymentsResponseDto,
   UpdateDeploymentRequestDto,
+  EventPartyType,
 } from '@libs/dto';
 
 import { Deployment } from '@/core/deployment/entities/deployment.entity';
 
 import { ConfigService } from '@/config/config.service';
 import { DeploymentService } from '@/core/deployment/deployment.service';
+import { IEventActor } from '@/core/event/event.service';
 import { InstanceService } from '@/core/instance/instance.service';
 
 import { getIModelLicence } from '../model/model-description';
@@ -77,7 +79,7 @@ export class DeploymentAdminService {
   }
 
   updateState(deploymentId: number, enabled: boolean, actorId: number): Promise<void> {
-    return this.deploymentService.setEnabled(deploymentId, enabled, actorId);
+    return this.deploymentService.setEnabled(deploymentId, enabled, this.userActor(actorId));
   }
 
   async getOutOfDateDeployments(): Promise<OutOfDateDeploymentsResponseDto> {
@@ -85,11 +87,11 @@ export class DeploymentAdminService {
   }
 
   async restartDeployment(deploymentId: number, actorId: number): Promise<void> {
-    await this.instanceService.requestRestart(deploymentId, actorId);
+    await this.instanceService.requestRestart(deploymentId, this.userActor(actorId));
   }
 
   restartDeployments(actorId: number): Promise<RestartDeploymentsResponseDto> {
-    return this.instanceService.requestRestartAll(actorId);
+    return this.instanceService.requestRestartAll(this.userActor(actorId));
   }
 
   async previewPresetSwap(
@@ -119,7 +121,7 @@ export class DeploymentAdminService {
         description: createDeploymentRequest.description ?? '',
         document: createDeploymentRequest.document,
       },
-      actorId
+      this.userActor(actorId)
     );
 
     return { id: deployment.id };
@@ -141,12 +143,12 @@ export class DeploymentAdminService {
         description: updateDeploymentRequest.description,
         document: updateDeploymentRequest.document,
       },
-      actorId
+      this.userActor(actorId)
     );
   }
 
   deleteDeployment(deploymentId: number, actorId: number): Promise<void> {
-    return this.deploymentService.remove(deploymentId, actorId);
+    return this.deploymentService.remove(deploymentId, this.userActor(actorId));
   }
 
   private getIListDeployment(deployment: Deployment): ListDeploymentDto {
@@ -161,7 +163,12 @@ export class DeploymentAdminService {
       backend: this.deploymentService.getBackend(deployment),
       activationPolicy: deployment.activationPolicy,
       enabled: deployment.enabled,
+      placed: this.deploymentService.isPlaced(deployment),
       createdDate: deployment.createdDate,
     };
+  }
+
+  private userActor(userId: number): IEventActor {
+    return { actorType: EventPartyType.USER, actorId: `${userId}` };
   }
 }

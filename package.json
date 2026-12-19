@@ -61,24 +61,27 @@
       "multer": "2.5.0"
     },
     "@nestjs/cli": {
-      "glob": "14.0.2"
+      "glob": "14.0.9"
     },
     "typeorm": {
-      "glob": "14.0.2"
+      "glob": "14.0.9"
     },
     "@vue/test-utils": {
       "js-beautify": {
-        "glob": "14.0.2"
+        "glob": "14.0.9"
       }
     },
     "editorconfig": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.19"
     },
     "@trivago/prettier-plugin-sort-imports": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.19"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.19"
+    },
+    "@nestjs/platform-ws": {
+      "ws": "8.23.4"
     }
   }
 }

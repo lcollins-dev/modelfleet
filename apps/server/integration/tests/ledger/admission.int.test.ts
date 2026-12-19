@@ -52,8 +52,8 @@ describe('VRAM admission (integration)', () => {
     await reportCard(app, nodeId, DEVICE_KEY, { totalBytes: ONE_FITS_BYTES });
 
     const outcomes = await Promise.all([
-      instanceService.start(first, admin.id),
-      instanceService.start(second, admin.id),
+      instanceService.start(first, admin.actor),
+      instanceService.start(second, admin.actor),
     ]);
 
     expect(outcomes.map(outcome => outcome.started.length).sort()).toEqual([0, 1]);
@@ -72,7 +72,7 @@ describe('VRAM admission (integration)', () => {
     const deploymentId = await deployOnCard(app, adminToken, nodeId, DEVICE_KEY);
 
     await reportCard(app, nodeId, DEVICE_KEY, { totalBytes: ONE_FITS_BYTES });
-    await instanceService.start(deploymentId, admin.id);
+    await instanceService.start(deploymentId, admin.actor);
 
     const [deployment] = await dbQuery<{ name: string }>(app, 'SELECT "name" FROM "deployment" WHERE id = $1', [
       deploymentId,

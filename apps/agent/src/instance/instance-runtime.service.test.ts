@@ -1,10 +1,10 @@
 import { Test } from '@nestjs/testing';
 import Docker from 'dockerode';
-import ms from 'ms';
+import { basename } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { InstanceState } from '@libs/agent-protocol';
-import { BackendId, definitionFor, Readiness, ProbeMethod } from '@libs/backends';
+import { BackendId, DEFAULT_START_TIMEOUT_SECONDS, definitionFor, ProbeMethod } from '@libs/backends';
 import { BACKEND_LABEL, INSTANCE_LABEL } from '@libs/backends/runtime';
 
 import { ConfigService } from '@/config/config.service';
@@ -13,7 +13,6 @@ import { ContainerService, IInstanceContainer } from '@/docker/container.service
 import { InstanceEndpointService } from '@/instance/instance-endpoint.service';
 import { adoptionLabels, START_TIMEOUT_LABEL } from '@/instance/instance-labels';
 import { InstanceRuntimeService } from '@/instance/instance-runtime.service';
-import { launchTimeoutMs } from '@/instance/launch-timeout';
 import { ReadinessService } from '@/instance/readiness.service';
 import { ShardGrouperService } from '@/model/scan/shard-grouper.service';
 import { buildDesiredInstance, TEST_DEVICE_KEY, TEST_INSTANCE_KEY } from '@/test/instance.factory';
@@ -45,27 +44,9 @@ vi.mock('node:fs/promises', () => ({
   },
 }));
 
-const stubReadiness = vi.hoisted(() => ({ readiness: null as Readiness | null }));
-
-vi.mock('@libs/backends/runtime', async importOriginal => {
-  const actual = await importOriginal<typeof import('@libs/backends/runtime')>();
-
-  return {
-    ...actual,
-    backendFor: (backend: BackendId) => {
-      const resolved = actual.backendFor(backend);
-      const readiness = stubReadiness.readiness;
-
-      return readiness === null ? resolved : { ...resolved, definition: { ...resolved.definition, readiness } };
-    },
-  };
-});
-
 const configService = {
   modelDirs: ['/srv/models'],
   instanceNetwork: NETWORK,
-  instanceStartTimeoutBaseMs: 120_000,
-  instanceStartTimeoutPerGibMs: 20_000,
   instanceLogTailLines: 20,
 } as unknown as ConfigService;
 
@@ -112,10 +93,10 @@ describe('InstanceRuntimeService', () => {
   };
   let instanceRuntimeService: InstanceRuntimeService;
   let instanceEndpointService: InstanceEndpointService;
+  let shardGrouperService: ShardGrouperService;
 
   beforeEach(async () => {
     realPaths = new Map();
-    stubReadiness.readiness = null;
 
     containerService = {
       listInstances: vi.fn().mockResolvedValue([]),
@@ -148,6 +129,7 @@ describe('InstanceRuntimeService', () => {
 
     instanceRuntimeService = moduleRef.get(InstanceRuntimeService);
     instanceEndpointService = moduleRef.get(InstanceEndpointService);
+    shardGrouperService = moduleRef.get(ShardGrouperService);
   });
 
   it('makes the network backends are reached on before it runs one', async () => {
@@ -200,23 +182,30 @@ describe('InstanceRuntimeService', () => {
       ]);
     });
 
-    it("scales the launch timeout by the model's size where the backend states none", async () => {
+    it('holds an instance to the declared default start timeout where its configuration sets none', async () => {
       await instanceRuntimeService.start(buildDesiredInstance(), GPU_TOTALS);
 
       const labels = (containerService.create.mock.calls[0][0] as Docker.ContainerCreateOptions).Labels;
 
-      expect(labels?.[START_TIMEOUT_LABEL]).toBe(
-        String(launchTimeoutMs(buildDesiredInstance().model.sizeBytes, ms('2m'), ms('20s')))
-      );
+      expect(labels?.[START_TIMEOUT_LABEL]).toBe(String(DEFAULT_START_TIMEOUT_SECONDS * 1000));
     });
 
-    it('holds a backend that states its own start timeout to it, whatever the model size', async () => {
-      stubReadiness.readiness = {
-        probe: { method: ProbeMethod.GET, path: '/health', passStatuses: [200] },
-        startTimeoutSeconds: 45,
-      };
+    it('holds an instance to the shared default where its configuration clears the start timeout', async () => {
+      await instanceRuntimeService.start(
+        buildDesiredInstance({ configuration: { startTimeoutSeconds: null } }),
+        GPU_TOTALS
+      );
 
-      await instanceRuntimeService.start(buildDesiredInstance(), GPU_TOTALS);
+      const labels = (containerService.create.mock.calls[0][0] as Docker.ContainerCreateOptions).Labels;
+
+      expect(labels?.[START_TIMEOUT_LABEL]).toBe(String(DEFAULT_START_TIMEOUT_SECONDS * 1000));
+    });
+
+    it('holds an instance to the start timeout its configuration sets', async () => {
+      await instanceRuntimeService.start(
+        buildDesiredInstance({ configuration: { startTimeoutSeconds: 45 } }),
+        GPU_TOTALS
+      );
 
       const labels = (containerService.create.mock.calls[0][0] as Docker.ContainerCreateOptions).Labels;
 
@@ -378,6 +367,22 @@ describe('InstanceRuntimeService', () => {
       expect(body.HostConfig?.Binds).toEqual([
         `${SPLIT_DIR}/QWEN-00001-OF-00002.GGUF:/models/QWEN-00001-of-00002.gguf:ro`,
         `${SPLIT_DIR}/QWEN-00002-OF-00002.GGUF:/models/QWEN-00002-of-00002.gguf:ro`,
+      ]);
+    });
+
+    it('names every shard inside the container so the scanner reads it back into the same set', async () => {
+      await instanceRuntimeService.start(
+        buildDesiredInstance({ weightsPath: `${SPLIT_DIR}/QWEN-00001-OF-00002.GGUF` }),
+        GPU_TOTALS
+      );
+
+      const body = containerService.create.mock.calls[0][0] as Docker.ContainerCreateOptions;
+      const containerPaths = (body.HostConfig?.Binds ?? []).map(bind => bind.split(':')[1]);
+      const shardNames = containerPaths.map(path => shardGrouperService.parseName(basename(path), '.gguf'));
+
+      expect(shardNames).toEqual([
+        { base: 'QWEN', index: 1, total: 2 },
+        { base: 'QWEN', index: 2, total: 2 },
       ]);
     });
 
@@ -563,6 +568,7 @@ describe('InstanceRuntimeService', () => {
       const [observed] = await instanceRuntimeService.list();
 
       expect(observed.message).toBe('no such device');
+      expect(containerService.stopAndRemove).toHaveBeenCalledWith(CONTAINER_ID, 0);
     });
 
     it('follows a symlink before the root check, so one swapped in after the scan is refused', async () => {
@@ -798,12 +804,12 @@ describe('InstanceRuntimeService', () => {
   });
 
   describe('stop', () => {
-    it("stops the container with the backend's grace period and removes it", async () => {
+    it('stops the container with the grace period it was created with and removes it', async () => {
       containerService.listInstances.mockResolvedValue([container()]);
 
       await instanceRuntimeService.stop(TEST_INSTANCE_KEY);
 
-      expect(containerService.stopAndRemove).toHaveBeenCalledWith(CONTAINER_ID, 30);
+      expect(containerService.stopAndRemove).toHaveBeenCalledWith(CONTAINER_ID);
       expect(readinessService.forget).toHaveBeenCalledWith(TEST_INSTANCE_KEY);
     });
 
@@ -822,7 +828,7 @@ describe('InstanceRuntimeService', () => {
 
       await instanceRuntimeService.stop(TEST_INSTANCE_KEY);
 
-      expect(containerService.stopAndRemove).toHaveBeenCalledWith(CONTAINER_ID, 30);
+      expect(containerService.stopAndRemove).toHaveBeenCalledWith(CONTAINER_ID);
     });
 
     it('leaves another instance container alone', async () => {

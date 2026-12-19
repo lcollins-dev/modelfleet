@@ -22,7 +22,7 @@ import {
   encodeAgentMessage,
 } from '@libs/agent-protocol';
 import { BackendId, GIB } from '@libs/backends';
-import { ActivationPolicy, EventType, InstanceChangeReason, UserRoleId } from '@libs/dto';
+import { ActivationPolicy, ApiKeyType, EventType, InstanceChangeReason, UserRoleId } from '@libs/dto';
 
 import { InferenceMetricsService } from '@/core/inference/inference-metrics.service';
 
@@ -266,14 +266,17 @@ describe('Gateway inference (integration, serial)', () => {
     return rows[0].id;
   };
 
-  const createTestDeployment = async (tasks: ModelTask[] = []): Promise<{ id: number; name: string }> => {
+  const createTestDeployment = async (
+    tasks: ModelTask[] = [],
+    document = DEPLOYMENT_DOCUMENT
+  ): Promise<{ id: number; name: string }> => {
     const name = uniqueName('chat');
     const response = await createDeployment(app, adminToken, {
       name,
       modelId: await insertModel(tasks),
       backend: BackendId.LLAMA_CPP,
       activationPolicy: ActivationPolicy.ON_DEMAND,
-      document: DEPLOYMENT_DOCUMENT,
+      document: `${document}placement:\n  nodeIds:\n    - ${nodeId}\n`,
     }).expect(201);
 
     return { id: response.body.id, name };
@@ -374,7 +377,10 @@ describe('Gateway inference (integration, serial)', () => {
     const admin = await createTestUser(app, { roleIds: [UserRoleId.SYSTEM_ADMIN] });
     adminToken = await login(app, admin.email);
 
-    const issued = await createApiKey(app, adminToken, { name: uniqueName('key') }).expect(201);
+    const issued = await createApiKey(app, adminToken, {
+      name: uniqueName('key'),
+      type: ApiKeyType.INFERENCE,
+    }).expect(201);
     apiKeyToken = issued.body.token;
 
     const node = await registerNode(app, adminToken, { name: uniqueName('node') }).expect(201);
@@ -418,14 +424,16 @@ describe('Gateway inference (integration, serial)', () => {
       const answer = await call('/api/v1/admin/user/list', undefined);
 
       expect(answer.status).toBe(404);
-      expect(JSON.parse(answer.body)).toHaveProperty('error.type', 'not_found_error');
+      expect(JSON.parse(answer.body)).toMatchObject({
+        error: { type: 'not_found_error', message: 'Cannot GET /api/v1/admin/user/list' },
+      });
     });
 
     it('refuses the inference routes on the management port', async () => {
       const response = await request(app.getHttpServer()).get('/v1/models');
 
       expect(response.status).toBe(404);
-      expect(response.body).toEqual({ statusCode: 404, message: 'Not Found' });
+      expect(response.body).toEqual({ statusCode: 404, message: 'Cannot GET /v1/models', error: 'Not Found' });
     });
 
     it('refuses an absolute-form request line for an inference route on the management port', async () => {
@@ -594,6 +602,13 @@ describe('Gateway inference (integration, serial)', () => {
     it('answers a deployment that cannot be started with a 503 saying why', async () => {
       const deployment = await createTestDeployment();
 
+      // Stands for a deployment saved before placement was required, which the API now refuses to create.
+      await dbQuery(
+        app,
+        `UPDATE "deployment" SET "document" = $1, "configuration" = "configuration" - 'placement' WHERE "id" = $2`,
+        [DEPLOYMENT_DOCUMENT, deployment.id]
+      );
+
       const answer = await call('/v1/chat/completions', {
         model: deployment.name,
         messages: [{ role: 'user', content: 'hi' }],
@@ -602,7 +617,7 @@ describe('Gateway inference (integration, serial)', () => {
       expect(answer.status).toBe(503);
       expect(JSON.parse(answer.body).error).toMatchObject({
         code: 'model_cannot_start',
-        message: `The model '${deployment.name}' cannot be started. Choose one node's CPU or one or more GPUs.`,
+        message: expect.stringContaining(`The model '${deployment.name}' cannot be started.`),
       });
       expect(relay.calls).toHaveLength(0);
     });
@@ -706,6 +721,120 @@ describe('Gateway inference (integration, serial)', () => {
 
       expect(answer.status).toBe(502);
       expect(JSON.parse(answer.body).error.code).toBe('model_unreachable');
+    });
+  });
+
+  describe('responses', () => {
+    it('relays a whole response byte for byte', async () => {
+      const deployment = await createTestDeployment([ModelTask.CHAT]);
+      const instanceKey = await insertReadyInstance(deployment.id);
+
+      // Spaced as no serialiser here writes it, so a parse and a rewrite on the way would show.
+      const body = '{ "id": "resp_1",  "object": "response", "output": [ ], "my_own_field": 1.0 }';
+
+      relay.answersWith(relayCall => {
+        relayCall.response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(body);
+      });
+
+      const sent = { model: deployment.name, input: 'hi', max_output_tokens: 16, store: false };
+      const answer = await call('/v1/responses', sent);
+      const relayed = relay.calls.at(-1);
+
+      expect(answer.status).toBe(200);
+      expect(answer.headers['content-type']).toBe('application/json; charset=utf-8');
+      expect(answer.body).toBe(body);
+      expect(relayed?.url).toBe(`/instances/${instanceKey}/v1/responses`);
+      expect(JSON.parse(relayed?.body ?? '{}')).toEqual(sent);
+    });
+
+    it('relays the events of a streamed response byte for byte', async () => {
+      const deployment = await createTestDeployment([ModelTask.CHAT]);
+      await insertReadyInstance(deployment.id);
+
+      const events =
+        'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_1"}}\n\n' +
+        'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"hello"}\n\n' +
+        'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_1"}}\n\n';
+
+      relay.answersWith(relayCall => {
+        relayCall.response.writeHead(200, { 'content-type': 'text/event-stream' }).end(events);
+      });
+
+      const answer = await call('/v1/responses', { model: deployment.name, input: 'hi', stream: true });
+
+      expect(answer.status).toBe(200);
+      expect(answer.headers['content-type']).toBe('text/event-stream');
+      expect(answer.body).toBe(events);
+    });
+  });
+
+  describe('rerank', () => {
+    const RERANKING = 'reranking: true\n';
+
+    const rerank = (name: string) => ({ model: name, query: 'What is a snake?', documents: ['A python', 'A pie'] });
+
+    // Spaced as no serialiser here writes it, so a parse and a rewrite on the way would show.
+    const SCORES =
+      '{ "model": "bge",  "object": "list", "usage": { "prompt_tokens": 12, "total_tokens": 12 }, ' +
+      '"results": [ { "index": 0, "relevance_score": 0.98 }, { "index": 1, "relevance_score": 0.01 } ] }';
+
+    const answerScores = (): void => {
+      relay.answersWith(relayCall => {
+        relayCall.response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(SCORES);
+      });
+    };
+
+    it("relays a rerank to a deployment with reranking on, and the backend's scores byte for byte", async () => {
+      const deployment = await createTestDeployment([ModelTask.RERANK], `${DEPLOYMENT_DOCUMENT}${RERANKING}`);
+      const instanceKey = await insertReadyInstance(deployment.id);
+
+      answerScores();
+
+      const sent = { ...rerank(deployment.name), top_n: 2, return_documents: false };
+      const answer = await call('/v1/rerank', sent);
+      const relayed = relay.calls.at(-1);
+
+      expect(answer.status).toBe(200);
+      expect(answer.body).toBe(SCORES);
+      expect(relayed?.url).toBe(`/instances/${instanceKey}/v1/rerank`);
+      expect(JSON.parse(relayed?.body ?? '{}')).toEqual(sent);
+    });
+
+    it('refuses a deployment a rescan made a reranker, with reranking off, as misconfigured without starting an instance', async () => {
+      const deployment = await createColdDeployment();
+
+      await dbQuery(
+        app,
+        `UPDATE "model" SET "detectedTasks" = '{rerank}' WHERE "id" = (SELECT "modelId" FROM "deployment" WHERE "id" = $1)`,
+        [deployment.id]
+      );
+      relay.forget();
+
+      const answer = await call('/v1/rerank', rerank(deployment.name));
+
+      expect(answer.status).toBe(503);
+      expect(JSON.parse(answer.body).error).toMatchObject({ code: 'deployment_misconfigured' });
+      expect(await instancesOf(deployment.id)).toHaveLength(0);
+      expect(relay.calls).toHaveLength(0);
+    });
+
+    it('starts a reranking deployment with no ready instance and serves the rerank once it is ready', async () => {
+      const deployment = await createColdDeployment(`${RERANKING}placement:\n  nodeIds:\n    - ${nodeId}\n`, [
+        ModelTask.RERANK,
+      ]);
+
+      answerScores();
+
+      const answering = call('/v1/rerank', rerank(deployment.name));
+      const instanceKey = await startedBy(deployment.id);
+
+      reportInstance(instanceKey, InstanceState.READY);
+
+      const answer = await answering;
+
+      expect(answer.status).toBe(200);
+      expect(answer.body).toBe(SCORES);
+      expect(relay.calls.at(-1)?.url).toBe(`/instances/${instanceKey}/v1/rerank`);
     });
   });
 
@@ -1078,7 +1207,7 @@ describe('Gateway inference (integration, serial)', () => {
         'translations',
         (model: string) => call('/v1/audio/translations', undefined, { 'content-type': UPLOAD_TYPE }, uploadFor(model)),
       ],
-    ])('refuses %s on a llama.cpp deployment, before reaching the node', async (_route, send) => {
+    ])('refuses %s a llama.cpp deployment cannot serve, before reaching the node', async (_route, send) => {
       const deployment = await createTestDeployment([ModelTask.TRANSCRIPTION]);
       await insertReadyInstance(deployment.id);
 
@@ -1171,8 +1300,7 @@ describe('Gateway inference (integration, serial)', () => {
 
     const createSpeechDeployment = async (
       backend: BackendId,
-      format: string,
-      document = ''
+      format: string
     ): Promise<{ id: number; name: string }> => {
       const safetensorsMetadata =
         format === 'safetensors'
@@ -1198,7 +1326,7 @@ describe('Gateway inference (integration, serial)', () => {
         modelId: models[0].id,
         backend,
         activationPolicy: ActivationPolicy.ON_DEMAND,
-        document,
+        document: `placement:\n  nodeIds:\n    - ${nodeId}\n`,
       }).expect(201);
 
       return { id: response.body.id as number, name };
@@ -1290,8 +1418,7 @@ describe('Gateway inference (integration, serial)', () => {
     });
 
     it('starts no deployment to list its voices', async () => {
-      const placement = `placement:\n  nodeIds:\n    - ${nodeId}\n`;
-      const deployment = await createSpeechDeployment(BackendId.KOKORO, 'pytorch', placement);
+      const deployment = await createSpeechDeployment(BackendId.KOKORO, 'pytorch');
 
       answerVoices({ voices: [] });
 

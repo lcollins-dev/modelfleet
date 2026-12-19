@@ -1,22 +1,21 @@
+import { FleetKey } from '@libs/backends';
 import type {
   ConfigurationDocument,
   ConfigurationValue,
+  FleetPlacement,
   GpuTelemetryDto,
   IPinnedGpu,
   NodeState,
   PlacementNodeDto,
 } from '@libs/dto';
+import { pinnedGpu, placementNodeId } from '@libs/dto';
 
-const PLACEMENT_FIELD = 'placement';
-const PLACEMENT_GPUS_KEY = 'gpus';
-const PLACEMENT_NODE_IDS_KEY = 'nodeIds';
+const PLACEMENT_GPUS_KEY: keyof FleetPlacement = 'gpus';
+const PLACEMENT_NODE_IDS_KEY: keyof FleetPlacement = 'nodeIds';
 
-export enum PlacementMode {
-  AUTOMATIC = 'automatic',
-  PIN = 'pin',
-}
+export const NO_PLACEMENT_LABEL = 'None';
 
-/** Both lists are empty where the deployment names no placement, which is the scheduler's own choice. */
+/** Both lists are empty where the document names no placement, which a deployment must take from its preset. */
 export interface IPlacementSelection {
   gpus: IPinnedGpu[];
   nodeIds: number[];
@@ -25,9 +24,12 @@ export interface IPlacementSelection {
 export interface IPinRules {
   multiDevice: boolean;
   cpuOffload: boolean;
+
+  /** False where a start on a node's CPU would find no image to run, so it is refused before it begins. */
+  cpu: boolean;
 }
 
-export const ANY_PINS: IPinRules = { multiDevice: true, cpuOffload: true };
+export const ANY_PINS: IPinRules = { multiDevice: true, cpuOffload: true, cpu: true };
 
 export interface IPinnableNode {
   id: number;
@@ -38,7 +40,7 @@ export interface IPinnableNode {
 }
 
 export const readPlacement = (configuration: ConfigurationDocument): IPlacementSelection => {
-  const placement = configuration[PLACEMENT_FIELD];
+  const placement = configuration[FleetKey.PLACEMENT];
 
   if (!isConfigurationObject(placement)) {
     return { gpus: [], nodeIds: [] };
@@ -48,17 +50,24 @@ export const readPlacement = (configuration: ConfigurationDocument): IPlacementS
   const nodeIds = placement[PLACEMENT_NODE_IDS_KEY];
 
   return {
-    gpus: Array.isArray(gpus) ? gpus.filter(isPinnedGpu) : [],
-    nodeIds: Array.isArray(nodeIds) ? nodeIds.filter(isNodeId) : [],
+    gpus: Array.isArray(gpus) ? gpus.flatMap(gpu => pinnedGpu.safeParse(gpu).data ?? []) : [],
+    nodeIds: Array.isArray(nodeIds) ? nodeIds.flatMap(nodeId => placementNodeId.safeParse(nodeId).data ?? []) : [],
   };
 };
 
-/** Keeps the placement keys the picker does not model, and removes `placement` once it holds nothing. */
+/**
+ * Keeps the placement keys the picker does not model, and removes `placement` once it names no node, since a placement
+ * naming none is refused and leaving the key out is what lets the preset's stand.
+ */
 export const writePlacement = (
   configuration: ConfigurationDocument,
   selection: IPlacementSelection
 ): ConfigurationValue | undefined => {
-  const placement = configuration[PLACEMENT_FIELD];
+  if (!isPlaced(selection)) {
+    return undefined;
+  }
+
+  const placement = configuration[FleetKey.PLACEMENT];
   const existing = isConfigurationObject(placement) ? placement : {};
 
   const kept: Record<string, ConfigurationValue> = Object.fromEntries(
@@ -73,11 +82,11 @@ export const writePlacement = (
     kept[PLACEMENT_NODE_IDS_KEY] = [...selection.nodeIds];
   }
 
-  return Object.keys(kept).length > 0 ? kept : undefined;
+  return kept;
 };
 
-export const placementModeOf = (selection: IPlacementSelection): PlacementMode =>
-  selection.gpus.length > 0 || selection.nodeIds.length > 0 ? PlacementMode.PIN : PlacementMode.AUTOMATIC;
+export const isPlaced = (selection: IPlacementSelection): boolean =>
+  selection.gpus.length > 0 || selection.nodeIds.length > 0;
 
 export const isCpuPinned = (selection: IPlacementSelection, nodeId: number): boolean =>
   selection.nodeIds.includes(nodeId);
@@ -93,6 +102,13 @@ export const isNodePinned = (selection: IPlacementSelection, nodeId: number, dev
   deviceKeys.length === 0
     ? isCpuPinned(selection, nodeId)
     : deviceKeys.every(deviceKey => isDevicePinned(selection, nodeId, deviceKey));
+
+/**
+ * False where ticking the node would pin what the backend refuses: more GPUs than one instance takes, or, on a node
+ * with no GPU, a CPU it has no image for.
+ */
+export const canPinWholeNode = (deviceKeys: string[], rules: IPinRules): boolean =>
+  deviceKeys.length === 0 ? rules.cpu : rules.multiDevice || deviceKeys.length === 1;
 
 export const isNodePartlyPinned = (selection: IPlacementSelection, nodeId: number, deviceKeys: string[]): boolean =>
   !isNodePinned(selection, nodeId, deviceKeys) &&
@@ -114,10 +130,10 @@ export const describePins = (selection: IPlacementSelection, nodeId: number, dev
  * reads by its id or key.
  */
 export const describePlacement = (value: ConfigurationValue, nodes: PlacementNodeDto[]): string => {
-  const selection = readPlacement({ [PLACEMENT_FIELD]: value });
+  const selection = readPlacement({ [FleetKey.PLACEMENT]: value });
 
-  if (placementModeOf(selection) === PlacementMode.AUTOMATIC) {
-    return 'Automatic';
+  if (!isPlaced(selection)) {
+    return NO_PLACEMENT_LABEL;
   }
 
   const nodeIds = [...new Set([...selection.nodeIds, ...selection.gpus.map(gpu => gpu.nodeId)])];
@@ -172,6 +188,10 @@ export const toggleNodePin = (
   checked: boolean,
   rules: IPinRules = ANY_PINS
 ): IPlacementSelection => {
+  if (checked && !canPinWholeNode(deviceKeys, rules)) {
+    return selection;
+  }
+
   if (deviceKeys.length === 0) {
     return toggleCpuPin(selection, nodeId, checked, rules);
   }
@@ -182,7 +202,7 @@ export const toggleNodePin = (
     return { gpus: others, nodeIds: selection.nodeIds };
   }
 
-  const own = (rules.multiDevice ? deviceKeys : deviceKeys.slice(0, 1)).map(deviceKey => ({ nodeId, deviceKey }));
+  const own = deviceKeys.map(deviceKey => ({ nodeId, deviceKey }));
 
   return { gpus: [...others, ...own], nodeIds: withoutCpuUnlessOffload(selection, nodeId, rules) };
 };
@@ -192,8 +212,3 @@ const withoutCpuUnlessOffload = (selection: IPlacementSelection, nodeId: number,
 
 const isConfigurationObject = (value: ConfigurationValue | undefined): value is Record<string, ConfigurationValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isPinnedGpu = (value: ConfigurationValue): value is IPinnedGpu & Record<string, ConfigurationValue> =>
-  isConfigurationObject(value) && typeof value['nodeId'] === 'number' && typeof value['deviceKey'] === 'string';
-
-const isNodeId = (value: ConfigurationValue): value is number => typeof value === 'number';

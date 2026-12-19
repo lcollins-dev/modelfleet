@@ -18,6 +18,12 @@ export class ConfigService {
     return maskSecrets(this.env, SECRETS);
   }
 
+  get secretValues(): string[] {
+    return SECRETS.map(name => this.env[name]).filter(
+      (value): value is string => typeof value === 'string' && value.length > 0
+    );
+  }
+
   // General
   get version() {
     return this.env.VERSION;
@@ -230,6 +236,23 @@ export class ConfigService {
 
   get gatewayRateLimitMaxRequestsPerAddress() {
     return this.env.GATEWAY_RATE_LIMIT_MAX_REQUESTS_PER_ADDRESS;
+  }
+
+  // MCP server
+  get mcpRateLimitWindowSecs() {
+    return this.env.MCP_RATE_LIMIT_WINDOW_SECS;
+  }
+
+  get mcpRateLimitMaxRequests() {
+    return this.env.MCP_RATE_LIMIT_MAX_REQUESTS;
+  }
+
+  get mcpRateLimitMaxRequestsPerAddress() {
+    return this.env.MCP_RATE_LIMIT_MAX_REQUESTS_PER_ADDRESS;
+  }
+
+  get mcpWriteMaxRequests() {
+    return this.env.MCP_WRITE_MAX_REQUESTS;
   }
 
   // User

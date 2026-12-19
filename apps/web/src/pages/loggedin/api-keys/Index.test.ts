@@ -5,7 +5,7 @@ import { ref } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 
 import type { EventDto, ListApiKeyDto } from '@libs/dto';
-import { ApiKeyListStatus, EventPartyType, EventSeverity, EventType, UserRoleId } from '@libs/dto';
+import { ApiKeyListStatus, ApiKeyType, EventPartyType, EventSeverity, EventType, UserRoleId } from '@libs/dto';
 
 import { Config } from '@/Config';
 
@@ -32,6 +32,7 @@ const listApiKey = (id: number, name: string, overrides: Partial<ListApiKeyDto> 
   id,
   keyId: `0123456789abcdef0123456${id}`,
   name,
+  type: ApiKeyType.INFERENCE,
   ownerId: 1,
   ownerName: 'Ada Whitfield',
   lastUsedDate: null,
@@ -61,7 +62,11 @@ beforeEach(() => {
   getApiKeyList.mockResolvedValue({
     apiKeyList: [
       listApiKey(1, 'support-chat', { lastUsedDate: new Date() }),
-      listApiKey(2, 'old-laptop', { ownerName: undefined, revokedDate: new Date('2026-10-01T12:00:00.000Z') }),
+      listApiKey(2, 'old-laptop', {
+        type: ApiKeyType.FLEET_READ,
+        ownerName: undefined,
+        revokedDate: new Date('2026-10-01T12:00:00.000Z'),
+      }),
     ],
     pages: 1,
   });
@@ -75,7 +80,7 @@ afterEach(() => {
 });
 
 describe('API keys page', () => {
-  it('lists each key with its identifier, state, owner and last use, out of the fleet total', async () => {
+  it('lists each key with its identifier, access, state, owner and last use, out of the fleet total', async () => {
     const wrapper = await mountIndex();
 
     const rows = wrapper.findAll('[data-testid="api-key-row"]');
@@ -85,8 +90,10 @@ describe('API keys page', () => {
     expect(rows[0].text()).toContain('Active');
     expect(rows[0].text()).toContain('Ada Whitfield');
     expect(rows[0].text()).toContain('Revoke');
+    expect(rows[0].get('[data-testid="api-key-type"]').text()).toBe('Inference');
 
     expect(rows[1].text()).toContain('Revoked');
+    expect(rows[1].get('[data-testid="api-key-type"]').text()).toBe('Agent read access');
     expect(rows[1].text()).toContain('Deleted user');
     expect(rows[1].text()).toContain('Never');
     expect(rows[1].find('button').exists()).toBe(false);

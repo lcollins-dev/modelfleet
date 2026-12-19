@@ -6,7 +6,7 @@ import { Mock, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RelayErrorCode } from '@libs/agent-protocol';
 import { BackendId, BackendOperation } from '@libs/backends';
-import { BackendError } from '@libs/backends/openai';
+import { OpenAiError } from '@libs/backends/openai';
 import { backendFor } from '@libs/backends/runtime';
 
 import { ApiKey } from '@/core/api-key/entities/api-key.entity';
@@ -203,7 +203,7 @@ describe('RelayProxyService', () => {
     const thrown = await refusalFrom(() => relayProxyService.proxy(call));
 
     expect(thrown.getStatus()).toBe(400);
-    expect((thrown.getResponse() as BackendError).error).toMatchObject({
+    expect((thrown.getResponse() as OpenAiError).error).toMatchObject({
       type: 'invalid_request_error',
       message: 'Audio could not be decoded',
     });
@@ -385,7 +385,7 @@ describe('RelayProxyService', () => {
 
     const thrown = await refusalFrom(() => relayProxyService.proxy(call));
 
-    expect((thrown.getResponse() as BackendError).error).toMatchObject({ type: 'server_error', code, message });
+    expect((thrown.getResponse() as OpenAiError).error).toMatchObject({ type: 'server_error', code, message });
   });
 
   it("throws a backend's own failure under its own status, through the mapping", async () => {
@@ -420,7 +420,7 @@ describe('RelayProxyService', () => {
     const thrown = await refusalFrom(() => relayProxyService.proxy(call));
 
     expect(thrown.getStatus()).toBe(status);
-    expect((thrown.getResponse() as BackendError).error).toMatchObject({ type: 'server_error', code: answered });
+    expect((thrown.getResponse() as OpenAiError).error).toMatchObject({ type: 'server_error', code: answered });
     expect(JSON.stringify(thrown.getResponse())).not.toContain('From the relay');
     expect(mappingError).not.toHaveBeenCalled();
     expect(inferenceMetricsService.record).toHaveBeenCalledWith(
@@ -436,7 +436,7 @@ describe('RelayProxyService', () => {
     const thrown = await refusalFrom(() => relayProxyService.proxy(call));
 
     expect(thrown.getStatus()).toBe(HttpStatus.BAD_GATEWAY);
-    expect((thrown.getResponse() as BackendError).error.code).toBe('model_unreachable');
+    expect((thrown.getResponse() as OpenAiError).error.code).toBe('model_unreachable');
     expect(inferenceMetricsService.record).toHaveBeenCalledWith(expect.objectContaining({ status: 502 }));
   });
 

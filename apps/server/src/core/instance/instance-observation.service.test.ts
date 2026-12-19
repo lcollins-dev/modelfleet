@@ -252,7 +252,7 @@ describe('InstanceObservationService', () => {
     await vi.waitFor(() => {
       expect(instanceService.takeDown).toHaveBeenCalledWith(
         [overrun],
-        expect.objectContaining({ actorId: null, reason: InstanceChangeReason.LAUNCH_OVERRAN })
+        expect.objectContaining({ actor: null, reason: InstanceChangeReason.LAUNCH_OVERRAN })
       );
     });
   });

@@ -3,9 +3,10 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiKeyListStatus, EventPartyType, EventSeverity, EventType } from '@libs/dto';
+import { ApiKeyListStatus, ApiKeyType, EventPartyType, EventSeverity, EventType, UserRoleId } from '@libs/dto';
 
 import { ApiKey } from '@/core/api-key/entities/api-key.entity';
+import { UserUserRole } from '@/core/user/entities/user-user-role.entity';
 import { User } from '@/core/user/entities/user.entity';
 
 import { ApiKeyTokenService } from '@/core/api-key/api-key-token.service';
@@ -30,6 +31,12 @@ const apiKeyTokenService = new ApiKeyTokenService();
 const OWNER_ID = 7;
 const API_KEY_ID = 31;
 
+const INFERENCE = { types: [ApiKeyType.INFERENCE] };
+const FLEET_BY_ADMIN = {
+  types: [ApiKeyType.FLEET_READ, ApiKeyType.FLEET_WRITE],
+  ownerRole: UserRoleId.SYSTEM_ADMIN,
+};
+
 const buildOwner = (overrides: Partial<User> = {}): User => {
   const user = new User({ name: 'Ada', email: 'ada@modelfleet.test', passwordHash: 'hash' });
 
@@ -42,6 +49,7 @@ const buildApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => {
   const apiKey = new ApiKey({
     keyId: 'a'.repeat(24),
     name: 'Chat app',
+    type: ApiKeyType.INFERENCE,
     secretHash: apiKeyTokenService.hash('s'),
     userId: OWNER_ID,
   });
@@ -105,7 +113,7 @@ describe('ApiKeyService', () => {
 
   describe('issue', () => {
     it('stores a hash of the secret rather than the token', async () => {
-      const { apiKey, token } = await apiKeyService.issue('Chat app', OWNER_ID);
+      const { apiKey, token } = await apiKeyService.issue('Chat app', ApiKeyType.INFERENCE, OWNER_ID);
 
       expect(apiKeyRepository.insert).toHaveBeenCalledWith(apiKey);
       expect(apiKey.secretHash).not.toContain(token);
@@ -114,24 +122,33 @@ describe('ApiKeyService', () => {
     });
 
     it('records the owner the access epic will bound the key by', async () => {
-      const { apiKey } = await apiKeyService.issue('Chat app', OWNER_ID);
+      const { apiKey } = await apiKeyService.issue('Chat app', ApiKeyType.INFERENCE, OWNER_ID);
 
       expect(apiKey.userId).toBe(OWNER_ID);
     });
 
+    it('stores the type it was asked for and records it on the event', async () => {
+      const { apiKey } = await apiKeyService.issue('MCP agent', ApiKeyType.FLEET_READ, OWNER_ID);
+
+      const [, , payload] = eventService.recordEvent.mock.calls[0] as [EventType, EventSeverity, IRecordedEvent];
+
+      expect(apiKey.type).toBe(ApiKeyType.FLEET_READ);
+      expect(payload.detail).toMatchObject({ type: ApiKeyType.FLEET_READ });
+    });
+
     it('trims the name', async () => {
-      const { apiKey } = await apiKeyService.issue('  Chat app  ', OWNER_ID);
+      const { apiKey } = await apiKeyService.issue('  Chat app  ', ApiKeyType.INFERENCE, OWNER_ID);
 
       expect(apiKey.name).toBe('Chat app');
     });
 
     it('refuses a name that is only whitespace', async () => {
-      await expect(apiKeyService.issue('   ', OWNER_ID)).rejects.toThrow(BadRequestException);
+      await expect(apiKeyService.issue('   ', ApiKeyType.INFERENCE, OWNER_ID)).rejects.toThrow(BadRequestException);
       expect(apiKeyRepository.insert).not.toHaveBeenCalled();
     });
 
     it('records an event that carries no part of the token', async () => {
-      const { token } = await apiKeyService.issue('Chat app', OWNER_ID);
+      const { token } = await apiKeyService.issue('Chat app', ApiKeyType.INFERENCE, OWNER_ID);
 
       const [type, , payload] = eventService.recordEvent.mock.calls[0] as [EventType, EventSeverity, IRecordedEvent];
       const secret = apiKeyTokenService.parse(token)?.secret ?? '';
@@ -145,7 +162,9 @@ describe('ApiKeyService', () => {
     it('refuses an owner that does not exist', async () => {
       userService.findWithThrow.mockRejectedValue(new BadRequestException('This user does not exist'));
 
-      await expect(apiKeyService.issue('Chat app', OWNER_ID)).rejects.toThrow(BadRequestException);
+      await expect(apiKeyService.issue('Chat app', ApiKeyType.INFERENCE, OWNER_ID)).rejects.toThrow(
+        BadRequestException
+      );
       expect(apiKeyRepository.insert).not.toHaveBeenCalled();
     });
   });
@@ -203,6 +222,27 @@ describe('ApiKeyService', () => {
     });
   });
 
+  describe('verifyAuthorization', () => {
+    it('verifies the token after the Bearer scheme, trimmed', async () => {
+      const issued = apiKeyTokenService.issue();
+      apiKeyRepository.findOne.mockResolvedValue(buildApiKey({ keyId: issued.keyId, secretHash: issued.secretHash }));
+
+      expect(await apiKeyService.verifyAuthorization(`Bearer  ${issued.token} `, INFERENCE)).not.toBeNull();
+    });
+
+    it.each([
+      ['no header', undefined],
+      ['an empty header', ''],
+      ['another scheme', 'Basic YWRhOnB3'],
+      ['a token alone', 'mfk_abc'],
+      ['an empty token', 'Bearer   '],
+      ['a repeated header', ['Bearer a', 'Bearer b']],
+    ])('refuses %s without reaching the database', async (_name, header) => {
+      expect(await apiKeyService.verifyAuthorization(header, INFERENCE)).toBeNull();
+      expect(apiKeyRepository.findOne).not.toHaveBeenCalled();
+    });
+  });
+
   describe('verify', () => {
     const presentable = () => {
       const issued = apiKeyTokenService.issue();
@@ -214,28 +254,28 @@ describe('ApiKeyService', () => {
     it('accepts a token whose secret hashes to the stored value', async () => {
       const token = presentable();
 
-      expect(await apiKeyService.verify(token)).not.toBeNull();
+      expect(await apiKeyService.verify(token, INFERENCE)).not.toBeNull();
     });
 
     it('looks the row up by the identifier alone', async () => {
       const token = presentable();
-      await apiKeyService.verify(token);
+      await apiKeyService.verify(token, INFERENCE);
 
       expect(apiKeyRepository.findOne).toHaveBeenCalledWith({
         where: { keyId: apiKeyTokenService.parse(token)?.keyId },
-        relations: { user: true },
+        relations: { user: { userUserRoles: false } },
       });
     });
 
     it('refuses a malformed token without reaching the database', async () => {
-      expect(await apiKeyService.verify('not-a-key')).toBeNull();
+      expect(await apiKeyService.verify('not-a-key', INFERENCE)).toBeNull();
       expect(apiKeyRepository.findOne).not.toHaveBeenCalled();
     });
 
     it('refuses an unknown identifier', async () => {
       apiKeyRepository.findOne.mockResolvedValue(null);
 
-      expect(await apiKeyService.verify(apiKeyTokenService.issue().token)).toBeNull();
+      expect(await apiKeyService.verify(apiKeyTokenService.issue().token, INFERENCE)).toBeNull();
     });
 
     it('refuses a valid identifier presented with the wrong secret', async () => {
@@ -244,7 +284,7 @@ describe('ApiKeyService', () => {
         buildApiKey({ keyId: issued.keyId, secretHash: apiKeyTokenService.hash('other') })
       );
 
-      expect(await apiKeyService.verify(issued.token)).toBeNull();
+      expect(await apiKeyService.verify(issued.token, INFERENCE)).toBeNull();
     });
 
     it('refuses a revoked key from that moment', async () => {
@@ -253,7 +293,7 @@ describe('ApiKeyService', () => {
         buildApiKey({ keyId: issued.keyId, secretHash: issued.secretHash, revokedDate: new Date() })
       );
 
-      expect(await apiKeyService.verify(issued.token)).toBeNull();
+      expect(await apiKeyService.verify(issued.token, INFERENCE)).toBeNull();
     });
 
     it('refuses a key whose owner is disabled', async () => {
@@ -262,11 +302,75 @@ describe('ApiKeyService', () => {
         buildApiKey({ keyId: issued.keyId, secretHash: issued.secretHash, user: buildOwner({ enabled: false }) })
       );
 
-      expect(await apiKeyService.verify(issued.token)).toBeNull();
+      expect(await apiKeyService.verify(issued.token, INFERENCE)).toBeNull();
+    });
+
+    it('refuses a key of another type without stamping it', async () => {
+      const issued = apiKeyTokenService.issue();
+      apiKeyRepository.findOne.mockResolvedValue(
+        buildApiKey({ keyId: issued.keyId, secretHash: issued.secretHash, type: ApiKeyType.FLEET_READ })
+      );
+
+      expect(await apiKeyService.verify(issued.token, INFERENCE)).toBeNull();
+      expect(apiKeyRepository.update).not.toHaveBeenCalled();
+    });
+
+    it("loads the owner's roles only where a role is required", async () => {
+      const token = presentable();
+      await apiKeyService.verify(token, FLEET_BY_ADMIN);
+
+      expect(apiKeyRepository.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ relations: { user: { userUserRoles: true } } })
+      );
+    });
+
+    it.each([ApiKeyType.FLEET_READ, ApiKeyType.FLEET_WRITE])(
+      'accepts a %s key, one of the required types, whose owner holds the required role',
+      async type => {
+        const issued = apiKeyTokenService.issue();
+        apiKeyRepository.findOne.mockResolvedValue(
+          buildApiKey({
+            keyId: issued.keyId,
+            secretHash: issued.secretHash,
+            type,
+            user: buildOwner({ userUserRoles: [new UserUserRole(OWNER_ID, UserRoleId.SYSTEM_ADMIN)] }),
+          })
+        );
+
+        expect(await apiKeyService.verify(issued.token, FLEET_BY_ADMIN)).not.toBeNull();
+      }
+    );
+
+    it('refuses a key of a type outside the required ones, whatever its owner holds', async () => {
+      const issued = apiKeyTokenService.issue();
+      apiKeyRepository.findOne.mockResolvedValue(
+        buildApiKey({
+          keyId: issued.keyId,
+          secretHash: issued.secretHash,
+          type: ApiKeyType.INFERENCE,
+          user: buildOwner({ userUserRoles: [new UserUserRole(OWNER_ID, UserRoleId.SYSTEM_ADMIN)] }),
+        })
+      );
+
+      expect(await apiKeyService.verify(issued.token, FLEET_BY_ADMIN)).toBeNull();
+    });
+
+    it('refuses a key whose owner no longer holds the required role', async () => {
+      const issued = apiKeyTokenService.issue();
+      apiKeyRepository.findOne.mockResolvedValue(
+        buildApiKey({
+          keyId: issued.keyId,
+          secretHash: issued.secretHash,
+          type: ApiKeyType.FLEET_READ,
+          user: buildOwner({ userUserRoles: [new UserUserRole(OWNER_ID, UserRoleId.USER_ADMIN)] }),
+        })
+      );
+
+      expect(await apiKeyService.verify(issued.token, FLEET_BY_ADMIN)).toBeNull();
     });
 
     it('stamps last use on a key that has never been used', async () => {
-      await apiKeyService.verify(presentable());
+      await apiKeyService.verify(presentable(), INFERENCE);
 
       expect(apiKeyRepository.update).toHaveBeenCalledWith(
         { id: API_KEY_ID },
@@ -280,7 +384,7 @@ describe('ApiKeyService', () => {
         buildApiKey({ keyId: issued.keyId, secretHash: issued.secretHash, lastUsedDate: new Date() })
       );
 
-      await apiKeyService.verify(issued.token);
+      await apiKeyService.verify(issued.token, INFERENCE);
 
       expect(apiKeyRepository.update).not.toHaveBeenCalled();
     });
@@ -295,7 +399,7 @@ describe('ApiKeyService', () => {
         })
       );
 
-      await apiKeyService.verify(issued.token);
+      await apiKeyService.verify(issued.token, INFERENCE);
 
       expect(apiKeyRepository.update).toHaveBeenCalledWith(
         { id: API_KEY_ID },

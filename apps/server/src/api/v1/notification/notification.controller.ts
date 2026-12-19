@@ -4,12 +4,15 @@ import { NotificationDto, NotificationListDto, IdParamDto } from '@libs/dto';
 
 import { GetUser } from '../user/decorators/user.decorator';
 import { ZodPipe } from '@/common/pipes/zod.pipe';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { Notification } from '@/core/notification/entities/notification.entity';
 import { User } from '@/core/user/entities/user.entity';
 
+import { ApiEntryPointService } from '@/api/api-entry-point.service';
 import { NotificationService } from '@/core/notification/notification.service';
 
+@EntryPoint(ApiEntryPointService)
 @Controller('api/v1/notification')
 export class NotificationController {
   private readonly logger = new Logger(NotificationController.name);

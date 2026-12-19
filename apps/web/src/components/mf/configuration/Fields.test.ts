@@ -54,7 +54,6 @@ const DECLARATION = {
 const LEAD: IConfigurationLead = {
   label: 'Deployment',
   icon: IconRocketLaunch,
-  description: 'Choose the backend.',
   keys: ['replicas'],
   fields: ['image'],
 };
@@ -68,8 +67,6 @@ const render = (props: Record<string, unknown> = {}) =>
 type FieldsWrapper = ReturnType<typeof render>;
 
 const navItems = (wrapper: FieldsWrapper) => wrapper.get('nav').findAll('button');
-
-const heading = (wrapper: FieldsWrapper) => wrapper.get('.text-base').text();
 
 type NavItemWrapper = ReturnType<typeof navItems>[number];
 
@@ -97,7 +94,6 @@ describe('MfConfigurationFields', () => {
 
     expect(navItems(wrapper).map(item => item.text())).toEqual(['Deployment', 'Container', 'Context']);
     expect(navItems(wrapper)[0].attributes('aria-current')).toBe('true');
-    expect(heading(wrapper)).toBe('Deployment');
     expect(wrapper.get('[data-testid="lead"]').isVisible()).toBe(true);
   });
 
@@ -112,7 +108,6 @@ describe('MfConfigurationFields', () => {
 
     await navItems(wrapper)[2].trigger('click');
 
-    expect(heading(wrapper)).toBe('Context');
     expect(navItems(wrapper)[2].attributes('aria-current')).toBe('true');
     expect(wrapper.findAll('[data-testid="configuration-field"]').filter(field => field.isVisible())).toHaveLength(2);
   });
@@ -212,5 +207,37 @@ describe('MfConfigurationFields', () => {
 
     expect(wrapper.find('nav').exists()).toBe(false);
     expect(wrapper.findAll('[data-testid="configuration-field"]')).toHaveLength(2);
+  });
+
+  it('heads the fields that name a heading under it, after the unheaded ones, and drops an empty heading', async () => {
+    const declaration = {
+      ...DECLARATION,
+      groups: [
+        DECLARATION.groups[0],
+        {
+          ...DECLARATION.groups[1],
+          headings: [
+            { heading: 'unused', label: 'Unused' },
+            { heading: 'kernels', label: 'Kernels', description: 'Only on a GPU.' },
+          ],
+        },
+      ],
+      fields: DECLARATION.fields.map(field =>
+        field.name === 'flashAttention' ? { ...field, heading: 'kernels' } : field
+      ),
+    };
+
+    const wrapper = render({ lead: LEAD, declaration });
+
+    await navItems(wrapper)[2].trigger('click');
+
+    const sections = wrapper.findAll('section').filter(section => section.isVisible());
+
+    expect(sections.map(section => (section.find('h3').exists() ? section.get('h3').text() : null))).toEqual([
+      null,
+      'Kernels',
+    ]);
+    expect(sections[1].get('p').text()).toBe('Only on a GPU.');
+    expect(sections[1].get('[data-testid="configuration-field"]').text()).toContain('Flash attention');
   });
 });

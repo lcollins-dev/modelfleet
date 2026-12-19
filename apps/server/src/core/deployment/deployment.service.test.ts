@@ -1,9 +1,10 @@
+import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Mock } from 'vitest';
+import type { Mock, MockInstance } from 'vitest';
 
-import { ModelFormat, ModelType } from '@libs/agent-protocol';
+import { ModelFormat, ModelTask, ModelType, ProjectorModality } from '@libs/agent-protocol';
 import { BackendId } from '@libs/backends';
 import {
   ActivationPolicy,
@@ -33,6 +34,7 @@ import { PresetService } from '@/core/preset/preset.service';
 import { ModelUsageRegistry } from '@/core/model/model-usage.registry';
 import { PresetReferenceRegistry } from '@/core/preset/preset-reference.registry';
 import { buildDeployment, TEST_DEPLOYMENT_ID as DEPLOYMENT_ID } from '@/test/deployment.factory';
+import { TEST_API_KEY_ACTOR, TEST_USER_ACTOR } from '@/test/event-actor.factory';
 import { buildModel, TEST_MODEL_ID as MODEL_ID } from '@/test/model.factory';
 import { buildPreset, TEST_PRESET_ID as PRESET_ID } from '@/test/preset.factory';
 import { issuePathsFrom } from '@/test/validation';
@@ -42,12 +44,13 @@ vi.mock('typeorm-transactional', () => {
   return { Transactional: transactionalDecorator, runOnTransactionCommit: (callback: () => void) => callback() };
 });
 
-const ACTOR_ID = 7;
 const OTHER_MODEL_ID = MODEL_ID + 1;
 const PROJECTOR_ID = 77;
 const PROJECTOR_FINGERPRINT = 'b'.repeat(64);
 
 const withProjector = { threads: 8, mmproj: PROJECTOR_FINGERPRINT };
+
+const ONE_GPU_PLACEMENT = 'placement:\n  gpus:\n    - { nodeId: 1, deviceKey: GPU-a }\n';
 
 const documentEntries = (resolved: IEffectiveConfiguration): IEffectiveConfigurationEntry[] =>
   resolved.entries.filter(entry => entry.source !== ConfigurationSource.DECLARATION);
@@ -86,6 +89,7 @@ describe('DeploymentService', () => {
   let modelUsageRegistry: ModelUsageRegistry;
   let presetReferenceRegistry: PresetReferenceRegistry;
   let effectiveConfigurationService: EffectiveConfigurationService;
+  let checkPlaced: MockInstance<ConfigurationService['checkPlaced']>;
   let deploymentService: DeploymentService;
   let nameTaken: boolean;
   let rawPresetCounts: { presetId: number; deployments: number }[];
@@ -137,13 +141,84 @@ describe('DeploymentService', () => {
     }).compile();
 
     effectiveConfigurationService = moduleRef.get(EffectiveConfigurationService);
+
+    // Most fixtures name no placement; the rule has its own block below, which restores the real check.
+    checkPlaced = vi.spyOn(moduleRef.get(ConfigurationService), 'checkPlaced').mockReturnValue(undefined);
+
     deploymentService = moduleRef.get(DeploymentService);
     deploymentService.onModuleInit();
   });
 
+  describe('placement', () => {
+    beforeEach(() => {
+      checkPlaced.mockRestore();
+    });
+
+    it('refuses to create a deployment that does not place itself, under the placement field', async () => {
+      await expect(deploymentService.create(definition(), TEST_USER_ACTOR)).rejects.toMatchObject({
+        response: { message: [expect.objectContaining({ path: 'placement' })] },
+      });
+      expect(deploymentRepository.insert).not.toHaveBeenCalled();
+    });
+
+    it('creates a deployment that places itself, under a preset or standing alone', async () => {
+      await deploymentService.create(definition({ document: 'placement:\n  nodeIds: [1]\n' }), TEST_USER_ACTOR);
+      await deploymentService.create(
+        definition({ presetId: null, backend: BackendId.LLAMA_CPP, document: 'placement:\n  nodeIds: [1]\n' }),
+        TEST_USER_ACTOR
+      );
+
+      expect(deploymentRepository.insert).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses to save a deployment left with no placement, though it was placed before', async () => {
+      deploymentRepository.findOne.mockResolvedValue(
+        buildDeployment({ configuration: { placement: { nodeIds: [1] } } })
+      );
+
+      await expect(deploymentService.update(DEPLOYMENT_ID, definition(), TEST_USER_ACTOR)).rejects.toMatchObject({
+        response: { message: [expect.objectContaining({ path: 'placement' })] },
+      });
+      expect(deploymentRepository.update).not.toHaveBeenCalled();
+    });
+
+    it("refuses to create a deployment whose GPUs its preset's device field names past, under that field", async () => {
+      presetService.findWithThrow.mockResolvedValue(buildPreset({ configuration: { mmprojDevice: 1 } }));
+
+      await expect(
+        deploymentService.create(definition({ document: ONE_GPU_PLACEMENT }), TEST_USER_ACTOR)
+      ).rejects.toMatchObject({ response: { message: [expect.objectContaining({ path: 'mmprojDevice' })] } });
+      expect(deploymentRepository.insert).not.toHaveBeenCalled();
+    });
+
+    it("refuses to save a deployment whose GPUs its preset's device field names past, under that field", async () => {
+      presetService.findWithThrow.mockResolvedValue(buildPreset({ configuration: { mmprojDevice: 1 } }));
+      deploymentRepository.findOne.mockResolvedValue(
+        buildDeployment({ configuration: { placement: { nodeIds: [1] } } })
+      );
+
+      await expect(
+        deploymentService.update(DEPLOYMENT_ID, definition({ document: ONE_GPU_PLACEMENT }), TEST_USER_ACTOR)
+      ).rejects.toMatchObject({ response: { message: [expect.objectContaining({ path: 'mmprojDevice' })] } });
+      expect(deploymentRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('reads a deployment as placed by its own document alone', () => {
+      expect(deploymentService.isPlaced(buildDeployment({ preset: buildPreset(), configuration: {} }))).toBe(false);
+      expect(
+        deploymentService.isPlaced(
+          buildDeployment({
+            preset: buildPreset(),
+            configuration: { placement: { gpus: [{ nodeId: 1, deviceKey: 'G' }] } },
+          })
+        )
+      ).toBe(true);
+    });
+  });
+
   describe('create', () => {
     it('takes its backend from the preset it names and stores only its own keys', async () => {
-      const deployment = await deploymentService.create(definition(), ACTOR_ID);
+      const deployment = await deploymentService.create(definition(), TEST_USER_ACTOR);
 
       expect(deployment.presetId).toBe(PRESET_ID);
       expect(deployment.backend).toBeNull();
@@ -151,20 +226,23 @@ describe('DeploymentService', () => {
       expect(deployment.configuration).toEqual({ threads: 8 });
     });
 
-    it('records the creation against the actor', async () => {
-      await deploymentService.create(definition(), ACTOR_ID);
+    it.each([
+      ['a user', TEST_USER_ACTOR],
+      ['an API key', TEST_API_KEY_ACTOR],
+    ])('records the creation against the actor, %s', async (_name, actor) => {
+      await deploymentService.create(definition(), actor);
 
       expect(eventService.recordEvent).toHaveBeenCalledWith(
         EventType.DEPLOYMENT_CREATED,
         expect.anything(),
-        expect.objectContaining({ actorType: EventPartyType.USER, subjectType: EventPartyType.DEPLOYMENT })
+        expect.objectContaining({ ...actor, subjectType: EventPartyType.DEPLOYMENT })
       );
     });
 
     it('names the model it serves by its display name', async () => {
       modelService.findWithThrow.mockResolvedValue(buildModel({ displayName: 'Llama chat' }));
 
-      await deploymentService.create(definition(), ACTOR_ID);
+      await deploymentService.create(definition(), TEST_USER_ACTOR);
 
       const [, , options] = eventService.recordEvent.mock.calls[0] as [
         EventType,
@@ -179,7 +257,7 @@ describe('DeploymentService', () => {
     it('holds its configuration directly where it names no preset', async () => {
       const deployment = await deploymentService.create(
         definition({ presetId: null, backend: BackendId.LLAMA_CPP, document: 'image: llama:latest\n' }),
-        ACTOR_ID
+        TEST_USER_ACTOR
       );
 
       expect(deployment.presetId).toBeNull();
@@ -187,30 +265,34 @@ describe('DeploymentService', () => {
     });
 
     it('refuses a deployment naming neither a preset nor a backend', async () => {
-      await expect(deploymentService.create(definition({ presetId: null }), ACTOR_ID)).rejects.toThrow(
+      await expect(deploymentService.create(definition({ presetId: null }), TEST_USER_ACTOR)).rejects.toThrow(
         'Choose a backend when the deployment does not use a preset'
       );
     });
 
     it('refuses a deployment naming a backend beside a preset', async () => {
-      await expect(deploymentService.create(definition({ backend: BackendId.LLAMA_CPP }), ACTOR_ID)).rejects.toThrow(
-        'A deployment that uses a preset must use the backend from that preset'
-      );
+      await expect(
+        deploymentService.create(definition({ backend: BackendId.LLAMA_CPP }), TEST_USER_ACTOR)
+      ).rejects.toThrow('A deployment that uses a preset must use the backend from that preset');
     });
 
     it('lets a deployment standing alone name no image, leaving the backend its tested one', async () => {
       const deployment = await deploymentService.create(
         definition({ presetId: null, backend: BackendId.LLAMA_CPP, document: 'threads: 8\n' }),
-        ACTOR_ID
+        TEST_USER_ACTOR
       );
 
       expect(deployment.configuration).toEqual({ threads: 8 });
     });
 
-    it('refuses a name another deployment already holds', async () => {
+    it('refuses a name another deployment already holds, under the name field', async () => {
       nameTaken = true;
 
-      await expect(deploymentService.create(definition(), ACTOR_ID)).rejects.toThrow('already exists');
+      await expect(deploymentService.create(definition(), TEST_USER_ACTOR)).rejects.toMatchObject({
+        response: {
+          message: [{ path: 'name', name: 'Name', message: 'A deployment with this name already exists' }],
+        },
+      });
 
       expect(deploymentRepository.insert).not.toHaveBeenCalled();
     });
@@ -223,7 +305,7 @@ describe('DeploymentService', () => {
       expect(deploymentRepository.insert).not.toHaveBeenCalled();
       expect(eventService.recordEvent).not.toHaveBeenCalled();
 
-      const created = await deploymentService.create(definition(), ACTOR_ID);
+      const created = await deploymentService.create(definition(), TEST_USER_ACTOR);
 
       expect(drafted.configuration).toEqual(created.configuration);
       expect(drafted.configurationRevision).toBe(created.configurationRevision);
@@ -249,7 +331,7 @@ describe('DeploymentService', () => {
     it('refuses a fingerprint the catalogue does not hold', async () => {
       modelService.findByFingerprints.mockResolvedValue(new Map());
 
-      await expect(deploymentService.create(definition({ document }), ACTOR_ID)).rejects.toThrow(
+      await expect(deploymentService.create(definition({ document }), TEST_USER_ACTOR)).rejects.toThrow(
         'not in the catalogue'
       );
       expect(deploymentRepository.insert).not.toHaveBeenCalled();
@@ -260,7 +342,7 @@ describe('DeploymentService', () => {
 
       modelService.findByFingerprints.mockResolvedValue(new Map([[PROJECTOR_FINGERPRINT, model]]));
 
-      await expect(deploymentService.create(definition({ document }), ACTOR_ID)).rejects.toThrow(
+      await expect(deploymentService.create(definition({ document }), TEST_USER_ACTOR)).rejects.toThrow(
         'Projector requires a multimodal projector'
       );
       expect(deploymentRepository.insert).not.toHaveBeenCalled();
@@ -276,7 +358,7 @@ describe('DeploymentService', () => {
 
       modelService.findByFingerprints.mockResolvedValue(new Map([[PROJECTOR_FINGERPRINT, model]]));
 
-      await expect(deploymentService.create(definition({ document }), ACTOR_ID)).rejects.toThrow(
+      await expect(deploymentService.create(definition({ document }), TEST_USER_ACTOR)).rejects.toThrow(
         'Gemma style is a LoRA adapter'
       );
     });
@@ -285,7 +367,7 @@ describe('DeploymentService', () => {
       deploymentRepository.findOne.mockResolvedValue(buildDeployment());
       modelService.findByFingerprints.mockResolvedValue(new Map());
 
-      await expect(deploymentService.update(DEPLOYMENT_ID, definition({ document }), ACTOR_ID)).rejects.toThrow(
+      await expect(deploymentService.update(DEPLOYMENT_ID, definition({ document }), TEST_USER_ACTOR)).rejects.toThrow(
         'not in the catalogue'
       );
       expect(deploymentRepository.update).not.toHaveBeenCalled();
@@ -297,7 +379,7 @@ describe('DeploymentService', () => {
       deploymentRepository.findOne.mockResolvedValue(buildDeployment({ configuration: withProjector }));
       modelService.findByFingerprints.mockResolvedValue(new Map([[PROJECTOR_FINGERPRINT, retyped]]));
 
-      await deploymentService.update(DEPLOYMENT_ID, definition({ document }), ACTOR_ID);
+      await deploymentService.update(DEPLOYMENT_ID, definition({ document }), TEST_USER_ACTOR);
 
       expect(deploymentRepository.update).toHaveBeenCalled();
     });
@@ -306,7 +388,7 @@ describe('DeploymentService', () => {
       presetService.findWithThrow.mockResolvedValue(buildPreset({ configuration: withProjector }));
       modelService.findByFingerprints.mockResolvedValue(new Map());
 
-      await deploymentService.create(definition(), ACTOR_ID);
+      await deploymentService.create(definition(), TEST_USER_ACTOR);
 
       expect(deploymentRepository.insert).toHaveBeenCalled();
     });
@@ -322,7 +404,7 @@ describe('DeploymentService', () => {
     it.each(cases)('refuses a deployment created against a %s, naming what the file is', async (type, named) => {
       modelService.findWithThrow.mockResolvedValue(buildModel({ type }));
 
-      await expect(deploymentService.create(definition(), ACTOR_ID)).rejects.toThrow(named);
+      await expect(deploymentService.create(definition(), TEST_USER_ACTOR)).rejects.toThrow(named);
       expect(deploymentRepository.insert).not.toHaveBeenCalled();
     });
 
@@ -331,7 +413,7 @@ describe('DeploymentService', () => {
       modelService.findWithThrow.mockResolvedValue(buildModel({ id: OTHER_MODEL_ID, type }));
 
       await expect(
-        deploymentService.update(DEPLOYMENT_ID, definition({ modelId: OTHER_MODEL_ID }), ACTOR_ID)
+        deploymentService.update(DEPLOYMENT_ID, definition({ modelId: OTHER_MODEL_ID }), TEST_USER_ACTOR)
       ).rejects.toThrow(named);
       expect(deploymentRepository.update).not.toHaveBeenCalled();
     });
@@ -339,7 +421,7 @@ describe('DeploymentService', () => {
     it('refuses a deployment created against a model in a format its backend does not load, naming both', async () => {
       modelService.findWithThrow.mockResolvedValue(buildModel({ name: 'whisper', format: ModelFormat.SAFETENSORS }));
 
-      await expect(deploymentService.create(definition(), ACTOR_ID)).rejects.toThrow(
+      await expect(deploymentService.create(definition(), TEST_USER_ACTOR)).rejects.toThrow(
         'whisper uses safetensors format. llama.cpp only supports GGUF'
       );
       expect(deploymentRepository.insert).not.toHaveBeenCalled();
@@ -350,7 +432,7 @@ describe('DeploymentService', () => {
       modelService.findWithThrow.mockResolvedValue(buildModel({ id: OTHER_MODEL_ID, format: ModelFormat.SAFETENSORS }));
 
       await expect(
-        deploymentService.update(DEPLOYMENT_ID, definition({ modelId: OTHER_MODEL_ID }), ACTOR_ID)
+        deploymentService.update(DEPLOYMENT_ID, definition({ modelId: OTHER_MODEL_ID }), TEST_USER_ACTOR)
       ).rejects.toThrow('safetensors');
       expect(deploymentRepository.update).not.toHaveBeenCalled();
     });
@@ -365,7 +447,7 @@ describe('DeploymentService', () => {
         })
       );
 
-      await expect(deploymentService.create(definition({ document: '' }), ACTOR_ID)).rejects.toThrow(
+      await expect(deploymentService.create(definition({ document: '' }), TEST_USER_ACTOR)).rejects.toThrow(
         'Qwen2.5-Omni-7B has the qwen2_5_omni architecture, which vllm-omni lists no single-card pipeline for'
       );
       expect(deploymentRepository.insert).not.toHaveBeenCalled();
@@ -380,7 +462,7 @@ describe('DeploymentService', () => {
         })
       );
 
-      await deploymentService.create(definition({ document: '' }), ACTOR_ID);
+      await deploymentService.create(definition({ document: '' }), TEST_USER_ACTOR);
 
       expect(deploymentRepository.insert).toHaveBeenCalled();
     });
@@ -395,34 +477,103 @@ describe('DeploymentService', () => {
         deploymentService.update(
           DEPLOYMENT_ID,
           definition({ presetId: null, backend: BackendId.VLLM_OMNI, document: '' }),
-          ACTOR_ID
+          TEST_USER_ACTOR
         )
       ).rejects.toThrow('has no architecture');
       expect(deploymentRepository.update).not.toHaveBeenCalled();
     });
 
-    it('lets a deployment created before stages were checked be edited without moving it', async () => {
-      const model = buildModel({ format: ModelFormat.SAFETENSORS });
-      const preset = buildPreset({ backend: BackendId.VLLM_OMNI, configuration: {} });
+    it('refuses a deployment of a model whose tasks its backend serves none of, naming them', async () => {
+      presetService.findWithThrow.mockResolvedValue(buildPreset({ backend: BackendId.VLLM, configuration: {} }));
+      modelService.findWithThrow.mockResolvedValue(
+        buildModel({ name: 'Qwen3-TTS', format: ModelFormat.SAFETENSORS, detectedTasks: [ModelTask.SPEECH] })
+      );
 
-      presetService.findWithThrow.mockResolvedValue(preset);
-      deploymentRepository.findOne.mockResolvedValue(buildDeployment({ model, preset }));
-      modelService.findWithThrow.mockResolvedValue(model);
-
-      await deploymentService.update(DEPLOYMENT_ID, definition({ name: 'renamed', document: '' }), ACTOR_ID);
-
-      expect(deploymentRepository.update).toHaveBeenCalled();
+      await expect(deploymentService.create(definition({ document: '' }), TEST_USER_ACTOR)).rejects.toThrow(
+        'Qwen3-TTS has the speech task, which this vllm deployment cannot serve'
+      );
+      expect(deploymentRepository.insert).not.toHaveBeenCalled();
     });
 
-    it('lets a deployment created before formats were checked be edited without moving it', async () => {
-      const model = buildModel({ format: ModelFormat.SAFETENSORS });
+    it('refuses a deployment moved onto a backend that cannot serve all its tasks from one launch', async () => {
+      const model = buildModel({
+        format: ModelFormat.SAFETENSORS,
+        assignedTasks: [ModelTask.CHAT, ModelTask.EMBEDDING],
+      });
 
       deploymentRepository.findOne.mockResolvedValue(buildDeployment({ model }));
       modelService.findWithThrow.mockResolvedValue(model);
 
-      await deploymentService.update(DEPLOYMENT_ID, definition({ name: 'renamed' }), ACTOR_ID);
+      await expect(
+        deploymentService.update(
+          DEPLOYMENT_ID,
+          definition({ presetId: null, backend: BackendId.VLLM, document: '' }),
+          TEST_USER_ACTOR
+        )
+      ).rejects.toThrow('has the chat and embedding tasks. One vllm deployment serves only one of them');
+      expect(deploymentRepository.update).not.toHaveBeenCalled();
+    });
 
-      expect(deploymentRepository.update).toHaveBeenCalled();
+    describe('a speech model on llama.cpp, which speaks only through a projector', () => {
+      const speech = buildModel({ name: 'OuteTTS-1.0', detectedTasks: [ModelTask.SPEECH] });
+      const projector = buildModel({
+        id: PROJECTOR_ID,
+        fingerprint: PROJECTOR_FINGERPRINT,
+        type: ModelType.PROJECTOR,
+        modalities: [ProjectorModality.SPEECH],
+      });
+
+      beforeEach(() => {
+        modelService.findWithThrow.mockResolvedValue(speech);
+        modelService.findByFingerprints.mockResolvedValue(new Map([[PROJECTOR_FINGERPRINT, projector]]));
+      });
+
+      it('is taken beside a projector that speaks, and refused without one', async () => {
+        await deploymentService.create(
+          definition({ document: `threads: 8\nmmproj: ${PROJECTOR_FINGERPRINT}\n` }),
+          TEST_USER_ACTOR
+        );
+        expect(deploymentRepository.insert).toHaveBeenCalledOnce();
+
+        await expect(
+          deploymentService.create(definition({ document: 'threads: 8\n' }), TEST_USER_ACTOR)
+        ).rejects.toThrow('OuteTTS-1.0 has the speech task, which this llama.cpp deployment cannot serve');
+      });
+
+      it('refuses an edit that drops the projector, though the model and backend stay', async () => {
+        deploymentRepository.findOne.mockResolvedValue(
+          buildDeployment({ model: speech, configuration: withProjector })
+        );
+
+        await expect(
+          deploymentService.update(DEPLOYMENT_ID, definition({ document: 'threads: 8\n' }), TEST_USER_ACTOR)
+        ).rejects.toThrow('which this llama.cpp deployment cannot serve');
+        expect(deploymentRepository.update).not.toHaveBeenCalled();
+      });
+    });
+
+    it('takes a deployment of a chat model on vLLM', async () => {
+      presetService.findWithThrow.mockResolvedValue(buildPreset({ backend: BackendId.VLLM, configuration: {} }));
+      modelService.findWithThrow.mockResolvedValue(
+        buildModel({ format: ModelFormat.SAFETENSORS, detectedTasks: [ModelTask.CHAT] })
+      );
+
+      await deploymentService.create(definition({ document: '' }), TEST_USER_ACTOR);
+
+      expect(deploymentRepository.insert).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a format its backend does not load', buildModel({ format: ModelFormat.SAFETENSORS })],
+      ['a file a later scan re-typed', buildModel({ type: ModelType.PROJECTOR })],
+    ])('refuses an edit to a deployment of %s, though it keeps its model and backend', async (_, model) => {
+      deploymentRepository.findOne.mockResolvedValue(buildDeployment({ model }));
+      modelService.findWithThrow.mockResolvedValue(model);
+
+      await expect(
+        deploymentService.update(DEPLOYMENT_ID, definition({ name: 'renamed' }), TEST_USER_ACTOR)
+      ).rejects.toThrow(BadRequestException);
+      expect(deploymentRepository.update).not.toHaveBeenCalled();
     });
 
     it('refuses a deployment moved onto a backend that does not load its model, keeping the model', async () => {
@@ -435,7 +586,7 @@ describe('DeploymentService', () => {
         deploymentService.update(
           DEPLOYMENT_ID,
           definition({ presetId: null, backend: BackendId.VLLM, document: '' }),
-          ACTOR_ID
+          TEST_USER_ACTOR
         )
       ).rejects.toThrow('llama-3-8b uses GGUF format. vllm only supports safetensors');
       expect(deploymentRepository.update).not.toHaveBeenCalled();
@@ -450,19 +601,8 @@ describe('DeploymentService', () => {
       await deploymentService.update(
         DEPLOYMENT_ID,
         definition({ presetId: null, backend: BackendId.VLLM, document: '' }),
-        ACTOR_ID
+        TEST_USER_ACTOR
       );
-
-      expect(deploymentRepository.update).toHaveBeenCalled();
-    });
-
-    it('lets a deployment already pointing at a re-typed file be edited without moving it', async () => {
-      const model = buildModel({ type: ModelType.PROJECTOR });
-
-      deploymentRepository.findOne.mockResolvedValue(buildDeployment({ model }));
-      modelService.findWithThrow.mockResolvedValue(model);
-
-      await deploymentService.update(DEPLOYMENT_ID, definition({ name: 'renamed' }), ACTOR_ID);
 
       expect(deploymentRepository.update).toHaveBeenCalled();
     });
@@ -485,9 +625,10 @@ describe('DeploymentService', () => {
       const declared = resolved.entries.filter(entry => entry.source === ConfigurationSource.DECLARATION);
 
       expect(declared.map(entry => entry.key)).toEqual([
+        'startTimeoutSeconds',
         'contextSize',
-        'ubatchSize',
         'parallel',
+        'ubatchSize',
         'cacheTypeK',
         'cacheTypeV',
         'jinja',
@@ -558,7 +699,7 @@ describe('DeploymentService', () => {
       await deploymentService.update(
         DEPLOYMENT_ID,
         definition({ document: '# tuning\nthreads: 8\ngpuLayers: 99\n' }),
-        ACTOR_ID
+        TEST_USER_ACTOR
       );
 
       expect(deploymentRepository.update).toHaveBeenCalledWith(
@@ -568,7 +709,11 @@ describe('DeploymentService', () => {
     });
 
     it('carries every override across where the backend is unchanged', async () => {
-      await deploymentService.update(DEPLOYMENT_ID, definition({ document: 'threads: 8\ngpuLayers: 99\n' }), ACTOR_ID);
+      await deploymentService.update(
+        DEPLOYMENT_ID,
+        definition({ document: 'threads: 8\ngpuLayers: 99\n' }),
+        TEST_USER_ACTOR
+      );
 
       expect(deploymentRepository.update).toHaveBeenCalledWith(
         { id: DEPLOYMENT_ID },
@@ -581,13 +726,13 @@ describe('DeploymentService', () => {
 
       deploymentService.deploymentChanged().subscribe(changed);
 
-      await deploymentService.update(DEPLOYMENT_ID, definition({ document: 'threads: 8\n' }), ACTOR_ID);
+      await deploymentService.update(DEPLOYMENT_ID, definition({ document: 'threads: 8\n' }), TEST_USER_ACTOR);
 
       expect(changed).toHaveBeenCalledWith(DEPLOYMENT_ID);
     });
 
     it('clears the run of failed starts, so an edit is tried without waiting out the backoff', async () => {
-      await deploymentService.update(DEPLOYMENT_ID, definition({ document: 'threads: 8\n' }), ACTOR_ID);
+      await deploymentService.update(DEPLOYMENT_ID, definition({ document: 'threads: 8\n' }), TEST_USER_ACTOR);
 
       expect(deploymentRepository.update).toHaveBeenCalledWith(expect.objectContaining({ id: DEPLOYMENT_ID }), {
         launchFailures: 0,
@@ -604,7 +749,7 @@ describe('DeploymentService', () => {
       deploymentRepository.findOne.mockResolvedValue(buildDeployment());
       deploymentService.deploymentChanged().subscribe(changed);
 
-      await deploymentService.setEnabled(DEPLOYMENT_ID, false, ACTOR_ID);
+      await deploymentService.setEnabled(DEPLOYMENT_ID, false, TEST_USER_ACTOR);
 
       expect(changed).toHaveBeenCalledWith(DEPLOYMENT_ID);
     });
@@ -616,7 +761,7 @@ describe('DeploymentService', () => {
         buildDeployment({ model: buildModel({ displayName: 'Llama chat' }) })
       );
 
-      await deploymentService.remove(DEPLOYMENT_ID, ACTOR_ID);
+      await deploymentService.remove(DEPLOYMENT_ID, TEST_USER_ACTOR);
 
       const [type, , options] = eventService.recordEvent.mock.calls[0] as [
         EventType,
@@ -693,40 +838,44 @@ describe('DeploymentService', () => {
         : deploymentRepository.update.mock.calls[0][1]) as IWrittenRevisions;
 
     it('starts a new deployment on the revision it was created at', async () => {
-      const deployment = await deploymentService.create(definition(), ACTOR_ID);
+      const deployment = await deploymentService.create(definition(), TEST_USER_ACTOR);
 
       expect(deployment.configurationRevision).toHaveLength(64);
     });
 
     it('moves the revision when an edit changes a relaunch-required field', async () => {
       deploymentRepository.findOne.mockResolvedValue(buildDeployment());
-      const before = (await deploymentService.create(definition(), ACTOR_ID)).configurationRevision;
+      const before = (await deploymentService.create(definition(), TEST_USER_ACTOR)).configurationRevision;
       deploymentRepository.update.mockClear();
 
-      await deploymentService.update(DEPLOYMENT_ID, definition({ document: 'threads: 4\n' }), ACTOR_ID);
+      await deploymentService.update(DEPLOYMENT_ID, definition({ document: 'threads: 4\n' }), TEST_USER_ACTOR);
 
       expect(revisionPassedTo('update').configurationRevision).not.toBe(before);
     });
 
     it('leaves the revision where it stands when an edit changes a hot field alone', async () => {
       deploymentRepository.findOne.mockResolvedValue(buildDeployment());
-      const before = (await deploymentService.create(definition(), ACTOR_ID)).configurationRevision;
+      const before = (await deploymentService.create(definition(), TEST_USER_ACTOR)).configurationRevision;
       deploymentRepository.update.mockClear();
 
-      await deploymentService.update(DEPLOYMENT_ID, definition({ document: 'threads: 8\nreplicas: 4\n' }), ACTOR_ID);
+      await deploymentService.update(
+        DEPLOYMENT_ID,
+        definition({ document: 'threads: 8\nreplicas: 4\n' }),
+        TEST_USER_ACTOR
+      );
 
       expect(revisionPassedTo('update').configurationRevision).toBe(before);
     });
 
     it('leaves the revision where it stands when only the name and the activation policy change', async () => {
       deploymentRepository.findOne.mockResolvedValue(buildDeployment());
-      const before = (await deploymentService.create(definition(), ACTOR_ID)).configurationRevision;
+      const before = (await deploymentService.create(definition(), TEST_USER_ACTOR)).configurationRevision;
       deploymentRepository.update.mockClear();
 
       await deploymentService.update(
         DEPLOYMENT_ID,
         definition({ name: 'llama-chat-v2', activationPolicy: ActivationPolicy.ON_DEMAND }),
-        ACTOR_ID
+        TEST_USER_ACTOR
       );
 
       expect(revisionPassedTo('update').configurationRevision).toBe(before);
@@ -805,6 +954,52 @@ describe('DeploymentService', () => {
       changePresetTo(deployments, { image: 'llama:latest', threads: 16, replicas: 4 });
 
       await deploymentService.onPresetConfigurationChanged(PRESET_ID);
+
+      expect(deploymentRepository.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('onModelTasksChanged', () => {
+    it("moves the revision of a vLLM deployment whose model's tasks now pick another engine, and announces it", async () => {
+      const model = buildModel({ format: ModelFormat.SAFETENSORS, detectedTasks: [ModelTask.CHAT] });
+      const deployment = buildDeployment({
+        model,
+        presetId: null,
+        preset: undefined,
+        backend: BackendId.VLLM,
+        configuration: {},
+      });
+      const announced: number[] = [];
+
+      deploymentRepository.find.mockResolvedValue([deployment]);
+      deploymentService.deploymentChanged().subscribe(id => announced.push(id));
+
+      await deploymentService.onModelTasksChanged(model.id);
+
+      const [[{ id }, written]] = deploymentRepository.update.mock.calls as [{ id: number }, IWrittenRevisions][];
+      deployment.configurationRevision = written.configurationRevision;
+      deploymentRepository.update.mockClear();
+
+      model.assignedTasks = [ModelTask.EMBEDDING];
+      await deploymentService.onModelTasksChanged(model.id);
+
+      expect(id).toBe(deployment.id);
+      expect(deploymentRepository.update).toHaveBeenCalledWith({ id: deployment.id }, expect.anything());
+      expect(announced).toEqual([deployment.id, deployment.id]);
+    });
+
+    it('keeps the revision of a deployment whose backend picks no arguments by task', async () => {
+      const model = buildModel({ detectedTasks: [ModelTask.CHAT] });
+      const deployment = buildDeployment({ model });
+
+      deploymentRepository.find.mockResolvedValue([deployment]);
+      await deploymentService.onModelTasksChanged(model.id);
+      const [[, written]] = deploymentRepository.update.mock.calls as [{ id: number }, IWrittenRevisions][];
+      deployment.configurationRevision = written.configurationRevision;
+      deploymentRepository.update.mockClear();
+
+      model.assignedTasks = [ModelTask.EMBEDDING];
+      await deploymentService.onModelTasksChanged(model.id);
 
       expect(deploymentRepository.update).not.toHaveBeenCalled();
     });

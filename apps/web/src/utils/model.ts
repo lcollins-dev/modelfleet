@@ -1,3 +1,4 @@
+import { MODEL_FORMAT_LABELS } from '@libs/backends';
 import {
   ModelLicenceDto,
   LicenceTerms,
@@ -23,13 +24,6 @@ export interface IModelKind {
   quantisationMixed: boolean;
 }
 
-const FORMAT_LABELS: Record<ModelFormat, string> = {
-  [ModelFormat.GGUF]: 'GGUF',
-  [ModelFormat.SAFETENSORS]: 'safetensors',
-  [ModelFormat.GGML]: 'ggml',
-  [ModelFormat.PYTORCH]: 'PyTorch',
-};
-
 const TYPE_LABELS: Record<ModelType, string> = {
   [ModelType.MODEL]: 'Model',
   [ModelType.PROJECTOR]: 'Projector',
@@ -41,6 +35,7 @@ const TYPE_LABELS: Record<ModelType, string> = {
 const TASK_LABELS: Record<ModelTaskFilter, string> = {
   [ModelTask.CHAT]: 'Chat',
   [ModelTask.EMBEDDING]: 'Embedding',
+  [ModelTask.RERANK]: 'Rerank',
   [ModelTask.TRANSCRIPTION]: 'Transcription',
   [ModelTask.SPEECH]: 'Speech',
   [UNKNOWN_MODEL_TASK]: 'Unknown task',
@@ -54,6 +49,7 @@ const LICENCE_MARKS: Record<LicenceTerms, ILicenceMark> = {
 const MODALITY_LABELS: Record<ProjectorModality, string> = {
   [ProjectorModality.VISION]: 'vision',
   [ProjectorModality.AUDIO]: 'audio',
+  [ProjectorModality.SPEECH]: 'speech',
 };
 
 const STATE_LABELS: Record<ModelState, string> = {
@@ -89,7 +85,7 @@ export const licenceMark = (licence: ModelLicenceDto | null): ILicenceMark | nul
   licence === null || licence.terms === null ? null : LICENCE_MARKS[licence.terms];
 
 export const formatModalities = (modalities: readonly ProjectorModality[]): string =>
-  modalities.map(modality => MODALITY_LABELS[modality]).join(' and ');
+  modalities.map(modality => MODALITY_LABELS[modality]).join(', ');
 
 export const formatModelState = (state: ModelState): string => STATE_LABELS[state];
 
@@ -97,12 +93,12 @@ export const modelStateTone = (state: ModelState): ModelStateTone => STATE_TONES
 
 export const formatModelKind = (model: IModelKind): string => {
   if (model.quantisation === null) {
-    return FORMAT_LABELS[model.format];
+    return MODEL_FORMAT_LABELS[model.format];
   }
 
   const quantisation = model.quantisationMixed ? `mostly ${model.quantisation}` : model.quantisation;
 
-  return `${FORMAT_LABELS[model.format]} ${quantisation}`;
+  return `${MODEL_FORMAT_LABELS[model.format]} ${quantisation}`;
 };
 
 /** Null where no node holds the file any more. */

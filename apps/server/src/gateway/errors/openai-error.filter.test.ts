@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BackendError, BackendErrorType, backendError } from '@libs/backends/openai';
+import { OpenAiError, OpenAiErrorType, openAiError } from '@libs/backends/openai';
 
 import { OpenAiErrorFilter } from './openai-error.filter';
 import { OpenAiHttpException } from './openai-http.exception';
@@ -20,9 +20,9 @@ describe('OpenAiErrorFilter', () => {
   let host: ArgumentsHost;
   let filter: OpenAiErrorFilter;
 
-  const caught = (): { status: number; body: BackendError } => ({
+  const caught = (): { status: number; body: OpenAiError } => ({
     status: status.mock.calls[0][0] as number,
-    body: json.mock.calls[0][0] as BackendError,
+    body: json.mock.calls[0][0] as OpenAiError,
   });
 
   beforeEach(() => {
@@ -39,7 +39,7 @@ describe('OpenAiErrorFilter', () => {
   });
 
   it('passes a route that named its own type and code straight through', () => {
-    const body = backendError(BackendErrorType.AUTHENTICATION, 'Bad key', { code: 'invalid_api_key' });
+    const body = openAiError(OpenAiErrorType.AUTHENTICATION, 'Bad key', { code: 'invalid_api_key' });
 
     filter.catch(new OpenAiHttpException(HttpStatus.UNAUTHORIZED, body), host);
 
@@ -54,7 +54,7 @@ describe('OpenAiErrorFilter', () => {
     expect(code).toBe(404);
     expect(body.error).toEqual({
       message: 'That model does not exist',
-      type: BackendErrorType.NOT_FOUND,
+      type: OpenAiErrorType.NOT_FOUND,
       param: null,
       code: null,
     });
@@ -69,13 +69,13 @@ describe('OpenAiErrorFilter', () => {
 
   it('names the type the status maps to', () => {
     filter.catch(new UnauthorizedException('Nope'), host);
-    expect(caught().body.error.type).toBe(BackendErrorType.AUTHENTICATION);
+    expect(caught().body.error.type).toBe(OpenAiErrorType.AUTHENTICATION);
 
     json.mockClear();
     status.mockClear();
 
     filter.catch(new BadRequestException('Nope'), host);
-    expect(caught().body.error.type).toBe(BackendErrorType.INVALID_REQUEST);
+    expect(caught().body.error.type).toBe(OpenAiErrorType.INVALID_REQUEST);
   });
 
   it('answers a thrown non-exception as an api error without leaking its message', () => {
@@ -84,7 +84,7 @@ describe('OpenAiErrorFilter', () => {
     const { status: code, body } = caught();
 
     expect(code).toBe(500);
-    expect(body.error.type).toBe(BackendErrorType.SERVER);
+    expect(body.error.type).toBe(OpenAiErrorType.SERVER);
     expect(body.error.message).not.toContain('postgres');
   });
 
@@ -94,13 +94,13 @@ describe('OpenAiErrorFilter', () => {
     const { status: code, body } = caught();
 
     expect(code).toBe(500);
-    expect(body.error.type).toBe(BackendErrorType.SERVER);
+    expect(body.error.type).toBe(OpenAiErrorType.SERVER);
     expect(body.error.message).not.toContain('api_key');
   });
 
   it.each([
-    [413, 'request entity too large', BackendErrorType.INVALID_REQUEST],
-    [400, 'Unexpected token } in JSON', BackendErrorType.INVALID_REQUEST],
+    [413, 'request entity too large', OpenAiErrorType.INVALID_REQUEST],
+    [400, 'Unexpected token } in JSON', OpenAiErrorType.INVALID_REQUEST],
   ])('answers a body the parser refused with %i and its own message', (code, message, type) => {
     filter.catch({ status: code, message, expose: true, type: 'entity.too.large' }, host);
 
@@ -118,7 +118,7 @@ describe('OpenAiErrorFilter', () => {
   it('ends a stream whose head has gone with the error as an event, since its status is spent', () => {
     const end = vi.fn();
 
-    filter.catch(new OpenAiHttpException(503, backendError(BackendErrorType.SERVER, 'Down.')), {
+    filter.catch(new OpenAiHttpException(503, openAiError(OpenAiErrorType.SERVER, 'Down.')), {
       switchToHttp: () => ({ getResponse: () => ({ headersSent: true, writableEnded: false, status, end }) }),
     } as unknown as ArgumentsHost);
 
@@ -126,13 +126,13 @@ describe('OpenAiErrorFilter', () => {
 
     expect(status).not.toHaveBeenCalled();
     expect(event.endsWith('\n\n')).toBe(true);
-    expect(JSON.parse(event.slice('data: '.length))).toEqual(backendError(BackendErrorType.SERVER, 'Down.'));
+    expect(JSON.parse(event.slice('data: '.length))).toEqual(openAiError(OpenAiErrorType.SERVER, 'Down.'));
   });
 
   it('writes nothing to a stream that has already ended', () => {
     const end = vi.fn();
 
-    filter.catch(new OpenAiHttpException(503, backendError(BackendErrorType.SERVER, 'Down.')), {
+    filter.catch(new OpenAiHttpException(503, openAiError(OpenAiErrorType.SERVER, 'Down.')), {
       switchToHttp: () => ({ getResponse: () => ({ headersSent: true, writableEnded: true, status, end }) }),
     } as unknown as ArgumentsHost);
 

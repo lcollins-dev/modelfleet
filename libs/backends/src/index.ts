@@ -4,4 +4,3 @@ export * from './definition';
 export * from './definitions';
 export * from './launch';
 export * from './model';
-export * from './task-detection';

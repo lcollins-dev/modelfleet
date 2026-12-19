@@ -3,7 +3,7 @@ import { Request, Response } from 'express';
 import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { BackendError } from '@libs/backends/openai';
+import { OpenAiError } from '@libs/backends/openai';
 
 import { MultipartUploadService } from './multipart-upload.service';
 import { ConfigService } from '@/config/config.service';
@@ -50,7 +50,7 @@ const refusalFrom = async (run: () => Promise<unknown>): Promise<OpenAiHttpExcep
   throw new Error('The upload was expected to be refused');
 };
 
-const bodyOf = (error: OpenAiHttpException): BackendError => error.getResponse() as BackendError;
+const bodyOf = (error: OpenAiHttpException): OpenAiError => error.getResponse() as OpenAiError;
 
 describe('MultipartUploadService', () => {
   let multipartUploadService: MultipartUploadService;

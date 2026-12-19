@@ -28,7 +28,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 
-import { backendField, declarationFor } from '@libs/backends';
+import { backendField, declarationFor, FleetKey } from '@libs/backends';
 import type { DeploymentConfigurationDto, EffectiveConfigurationEntryDto, PlacementNodeDto } from '@libs/dto';
 import { ConfigurationSource } from '@libs/dto';
 
@@ -38,8 +38,6 @@ import { describePlacement } from '@/utils/configuration/placement';
 import { TagType, UiTable, UiTableHead, UiTableRow, UiTag } from '@/components/ui';
 
 const COLUMNS = 'minmax(0,16rem) minmax(0,1fr) 7rem';
-
-const PLACEMENT_KEY = 'placement';
 
 interface ISourceTag {
   label: string;
@@ -54,10 +52,10 @@ const SOURCE_TAGS: Record<ConfigurationSource, ISourceTag> = {
 
 /** No backend declaration models the fleet keys, so nothing else carries a label for them. */
 const FLEET_LABELS: Record<string, string | undefined> = {
-  replicas: 'Replicas',
-  placement: 'Placement',
-  idleTimeout: 'Idle timeout',
-  vramGib: 'Declared VRAM (GiB)',
+  [FleetKey.REPLICAS]: 'Replicas',
+  [FleetKey.PLACEMENT]: 'Placement',
+  [FleetKey.IDLE_TIMEOUT]: 'Idle timeout',
+  [FleetKey.DECLARED_VRAM]: 'Declared VRAM (GiB)',
 };
 
 /** `placementNodes` names the nodes and devices a pinned placement holds; without them they read by id and key. */
@@ -69,7 +67,7 @@ const props = withDefaults(
 const entries = computed(() => props.configuration.entries);
 
 const describeValue = (entry: EffectiveConfigurationEntryDto): string =>
-  entry.key === PLACEMENT_KEY
+  entry.key === FleetKey.PLACEMENT
     ? describePlacement(entry.value, props.placementNodes)
     : describeConfigurationValue(entry.value);
 

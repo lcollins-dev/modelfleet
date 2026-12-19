@@ -41,6 +41,7 @@ const listDeployment = (id: number, name: string, extra: Partial<ListDeploymentD
   backend: BackendId.LLAMA_CPP,
   activationPolicy: ActivationPolicy.ALWAYS,
   enabled: true,
+  placed: true,
   createdDate: new Date(),
   ...extra,
 });
@@ -133,6 +134,20 @@ describe('Deployments page', () => {
     expect(rows[1].text()).toContain('On demand');
 
     expect(wrapper.get('[data-testid="deployment-count"]').text()).toBe('Showing 2 of 3 deployments');
+  });
+
+  it('tags a deployment with no placement, and only that one', async () => {
+    getDeploymentList.mockResolvedValue({
+      deploymentList: [listDeployment(1, 'llama-70b-chat', { placed: false }), listDeployment(2, 'embed')],
+      pages: 1,
+      total: 2,
+    });
+
+    const wrapper = await mountIndex();
+    const rows = wrapper.findAll('[data-testid="deployment-row"]');
+
+    expect(rows[0].get('[data-testid="deployment-placement-needed"]').text()).toBe('No placement');
+    expect(rows[1].find('[data-testid="deployment-placement-needed"]').exists()).toBe(false);
   });
 
   it('shows a disabled deployment still running as both', async () => {

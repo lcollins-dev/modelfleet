@@ -15,8 +15,7 @@
         v-model:name="form.name"
         v-model:description="form.description"
         v-model:backend="form.backend"
-        v-model:replicas="form.replicas"
-        v-model:values="form.values"
+        v-model:document="form.document"
         backend-locked
         @submit="doSavePreset"
       >
@@ -49,9 +48,7 @@ import type { PresetDto, PresetChangedFieldDto, PresetImpactResponseDto, UpdateP
 
 import { DialogType } from '@/types/dialog';
 
-import { ConfigurationFormValues, readFieldValues, writeFieldValues } from '@/utils/configuration/fields';
 import { formatCount } from '@/utils/format/number';
-import { DocumentEdits, applyToDocument } from '@/utils/yaml';
 
 import { useLogService } from '@/services/LogService';
 import { usePresetAdminService } from '@/services/api/admin/PresetAdminService';
@@ -68,8 +65,7 @@ interface IPresetForm {
   name: string;
   description: string;
   backend: BackendId | null;
-  replicas: number | null;
-  values: ConfigurationFormValues;
+  document: string;
 }
 
 const logService = useLogService();
@@ -91,8 +87,7 @@ const form = reactive<IPresetForm>({
   name: '',
   description: '',
   backend: null,
-  replicas: null,
-  values: {},
+  document: '',
 });
 
 const loadingPreset = ref(false);
@@ -115,28 +110,11 @@ usePage({
 const fieldLabel = (backend: BackendId, key: string): string =>
   backendField(declarationFor(backend), key)?.label ?? key;
 
-const buildDocument = (): string => {
-  if (preset.value === null || form.backend === null) {
-    return '';
-  }
-
-  const edits: DocumentEdits = {
-    replicas: form.replicas ?? undefined,
-    ...writeFieldValues(declarationFor(form.backend).fields, form.values),
-  };
-
-  return applyToDocument(preset.value.document, edits);
-};
-
 const seedForm = (loaded: PresetDto) => {
-  const declaration = declarationFor(loaded.backend);
-  const replicas = loaded.configuration.replicas;
-
   form.name = loaded.name;
   form.description = loaded.description ?? '';
   form.backend = loaded.backend;
-  form.replicas = typeof replicas === 'number' ? replicas : null;
-  form.values = readFieldValues(declaration.fields, loaded.configuration);
+  form.document = loaded.document;
 };
 
 const doGetPreset = () => {
@@ -216,7 +194,7 @@ const doSavePreset = () => {
     return;
   }
 
-  const document = buildDocument();
+  const document = form.document;
 
   saving.value = true;
   presetAdminService

@@ -105,9 +105,9 @@ export class ModelAdminService {
   }
 
   async scanNodeModels(nodeId: number): Promise<void> {
-    await this.nodeService.findWithThrow(nodeId);
+    const node = await this.nodeService.findWithThrow(nodeId);
 
-    this.modelService.requestScan(nodeId);
+    this.modelService.requestScan(node);
   }
 
   private getIListModel(model: Model): ListModelDto {

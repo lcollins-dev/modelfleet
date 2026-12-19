@@ -1,14 +1,17 @@
 import { z } from 'zod';
 
-import { BackendFieldType, BackendDeclaration, IMAGE_FIELD, backendField, declarationIssues } from '../configuration';
-import { isReservedEnvironment } from './container';
+import { BackendFieldType, BackendDeclaration, DeclaredNames, backendField, declarationIssues } from '../configuration';
 import { BackendDefinition } from './definition';
-import { sharedImage } from './image';
-import { BackendOperation, MULTIPART_OPERATIONS } from './operation';
-import { ArgumentGroup, elementProblems } from './template';
-import { VramSource } from './vram';
-
-const NUMERIC_FIELDS: readonly BackendFieldType[] = [BackendFieldType.INTEGER, BackendFieldType.NUMBER];
+import {
+  DefinitionTarget,
+  SETTING_TARGET,
+  STAGE_TARGET,
+  VRAM_FRACTION_TARGET,
+  VRAM_SIZE_TARGET,
+} from './launch/field-targets';
+import { ArgumentGroup, elementProblems } from './launch/template';
+import { BackendOperation, MULTIPART_OPERATIONS } from './serving/operation';
+import { StageField, VramSource } from './vram';
 
 export interface IDefinitionIssue {
   path: string;
@@ -52,18 +55,22 @@ function crossIssues(definition: BackendDefinition): ICrossIssue[] {
     ...Object.entries(definition.launchModeArgv).flatMap(([mode, groups]) =>
       groupIssues(groups, ['launchModeArgv', mode], declaration)
     ),
+    ...Object.entries(definition.taskArgv).flatMap(([task, groups]) =>
+      groupIssues(groups, ['taskArgv', task], declaration)
+    ),
     ...environmentIssues(definition.environment, declaration),
-    ...imageIssues(definition, declaration),
     ...(definition.entrypoint ?? []).flatMap((element, index) =>
       element.includes('{{')
-        ? [{ path: ['entrypoint', index], message: 'is passed as written, so it takes no placeholder' }]
+        ? [{ path: ['entrypoint', index], message: 'is passed as written and cannot contain placeholders' }]
         : []
     ),
     ...vramIssues(definition, declaration),
     ...launchIssues(definition),
     ...upstreamModelIssues(definition),
     ...voicesIssues(definition),
+    ...settingIssues(definition, declaration),
     ...weightsNameIssues(definition, declaration),
+    ...deviceNameIssues(definition, declaration),
   ];
 }
 
@@ -83,32 +90,15 @@ function environmentIssues(
   environment: Readonly<Record<string, string>>,
   declaration: BackendDeclaration
 ): ICrossIssue[] {
+  const names = new DeclaredNames(declaration);
+
   return Object.entries(environment).flatMap(([name, value]) => {
     const path = ['environment', name];
-    const reserved = isReservedEnvironment(name)
-      ? [{ path, message: "is reserved for the agent's device presentation" }]
-      : [];
+    const shape = names.shapeProblem(name);
+    const reserved = shape === null ? [] : [{ path, message: shape }];
 
     return [...reserved, ...elementProblems(value, declaration).map(message => ({ path, message }))];
   });
-}
-
-function imageIssues(definition: BackendDefinition, declaration: BackendDeclaration): ICrossIssue[] {
-  const index = declaration.fields.findIndex(field => field.name === IMAGE_FIELD);
-  const shared = sharedImage(definition.images);
-
-  if (index === -1 || declaration.fields[index].default === shared) {
-    return [];
-  }
-
-  const path = ['declaration', 'fields', index, 'default'];
-
-  return [
-    {
-      path,
-      message: shared === undefined ? 'must be unset, since no one image serves every placement' : `must be ${shared}`,
-    },
-  ];
 }
 
 function vramIssues(definition: BackendDefinition, declaration: BackendDeclaration): ICrossIssue[] {
@@ -116,52 +106,41 @@ function vramIssues(definition: BackendDefinition, declaration: BackendDeclarati
 
   switch (estimate.source) {
     case VramSource.CONFIGURATION:
-      return fractionFieldIssues(declaration, estimate.fractionField);
+      return targetIssues(VRAM_FRACTION_TARGET, estimate.fractionField, declaration, [
+        'vram',
+        'estimate',
+        'fractionField',
+      ]);
 
     case VramSource.SIZE:
-      return gibFieldIssues(declaration, estimate.gibField);
+      return targetIssues(VRAM_SIZE_TARGET, estimate.gibField, declaration, ['vram', 'estimate', 'gibField']);
 
     default:
       return [];
   }
 }
 
-function gibFieldIssues(declaration: BackendDeclaration, name: string): ICrossIssue[] {
-  const field = backendField(declaration, name);
-  const path = ['vram', 'estimate', 'gibField'];
-
-  if (field === undefined || !NUMERIC_FIELDS.includes(field.type)) {
-    return [{ path, message: `${name} names no declared number field` }];
-  }
-
-  const bounded = 'min' in field && field.min !== undefined && field.min > 0;
-
-  return bounded ? [] : [{ path, message: `${name} must be bounded above 0` }];
-}
-
 /** Stage shares are fractions of the stated size, so they need a size to divide. */
 function launchIssues(definition: BackendDefinition): ICrossIssue[] {
   const vram = definition.vram;
 
-  if (vram.launch === undefined || vram.estimate.source === VramSource.SIZE) {
+  if (vram.launch === undefined) {
     return [];
   }
 
-  return [{ path: ['vram', 'launch'], message: 'splits a stated size, so it takes a size estimate' }];
+  const estimate =
+    vram.estimate.source === VramSource.SIZE
+      ? []
+      : [{ path: ['vram', 'launch'], message: 'splits a stated size and needs a size estimate' }];
+
+  return [...estimate, ...stageFieldIssues(definition.declaration, vram.launch.stageFields ?? [])];
 }
 
-function fractionFieldIssues(declaration: BackendDeclaration, name: string): ICrossIssue[] {
-  const field = backendField(declaration, name);
-  const path = ['vram', 'estimate', 'fractionField'];
-
-  if (field === undefined || !NUMERIC_FIELDS.includes(field.type)) {
-    return [{ path, message: `${name} names no declared number field` }];
-  }
-
-  const bounded =
-    'min' in field && field.min !== undefined && field.min > 0 && field.max !== undefined && field.max <= 1;
-
-  return bounded ? [] : [{ path, message: `${name} must be bounded above 0 and to at most 1` }];
+/** A stage field with a flag or a variable of its own would reach every stage that way too. */
+function stageFieldIssues(declaration: BackendDeclaration, stageFields: readonly StageField[]): ICrossIssue[] {
+  return stageFields.flatMap((entry, index) =>
+    targetIssues(STAGE_TARGET, entry.field, declaration, ['vram', 'launch', 'stageFields', index, 'field'])
+  );
 }
 
 function upstreamModelIssues(definition: BackendDefinition): ICrossIssue[] {
@@ -181,7 +160,15 @@ function voicesIssues(definition: BackendDefinition): ICrossIssue[] {
   return Object.entries(definition.operations).flatMap(([operation, capability]) =>
     operation === BackendOperation.SPEECH || capability.voices === undefined
       ? []
-      : [{ path: ['operations', operation, 'voices'], message: 'is listed for speech alone' }]
+      : [{ path: ['operations', operation, 'voices'], message: 'is supported only for speech' }]
+  );
+}
+
+function settingIssues(definition: BackendDefinition, declaration: BackendDeclaration): ICrossIssue[] {
+  return Object.entries(definition.operations).flatMap(([operation, capability]) =>
+    capability.setting === undefined
+      ? []
+      : targetIssues(SETTING_TARGET, capability.setting, declaration, ['operations', operation, 'setting'])
   );
 }
 
@@ -192,6 +179,29 @@ function weightsNameIssues(definition: BackendDefinition, declaration: BackendDe
   );
 
   return companion ? [{ path: ['weightsName'], message: `is where the ${String(name)} companion mounts` }] : [];
+}
+
+function deviceNameIssues(definition: BackendDefinition, declaration: BackendDeclaration): ICrossIssue[] {
+  if (Object.keys(definition.deviceNames ?? {}).length > 0) {
+    return [];
+  }
+
+  return declaration.fields.flatMap((field, index) =>
+    field.type === BackendFieldType.DEVICE
+      ? [{ path: ['declaration', 'fields', index, 'type'], message: 'needs card names in deviceNames' }]
+      : []
+  );
+}
+
+function targetIssues(
+  target: DefinitionTarget,
+  name: string,
+  declaration: BackendDeclaration,
+  path: PropertyKey[]
+): ICrossIssue[] {
+  const message = target.fieldProblem(name, backendField(declaration, name));
+
+  return message === null ? [] : [{ path, message }];
 }
 
 function reportIssue(issue: z.core.$ZodIssue): IDefinitionIssue {

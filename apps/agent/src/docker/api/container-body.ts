@@ -1,14 +1,8 @@
 import Docker from 'dockerode';
 
-import { DevicePresentation, ContainerSettings } from '@libs/backends';
 import { IContainerSpecification } from '@libs/backends/runtime';
 
 const CONTAINER_NAME_PREFIX = 'modelfleet-';
-
-const VISIBLE_DEVICES_VARIABLE = 'NVIDIA_VISIBLE_DEVICES';
-
-/** CUDA otherwise numbers the devices a request exposes fastest first, then by bus. */
-const CUDA_ORDER_VARIABLE = 'CUDA_VISIBLE_DEVICES';
 
 const GPU_CAPABILITY = 'gpu';
 
@@ -18,7 +12,6 @@ const DEVICE_DRIVER = 'nvidia';
 export interface IContainerBodyInput {
   instanceKey: string;
   specification: IContainerSpecification;
-  container: ContainerSettings;
 
   /** Carried alongside the specification's own, and how a restarted agent recognises the container. */
   labels: Readonly<Record<string, string>>;
@@ -36,9 +29,12 @@ export function containerCreateBody(input: IContainerBodyInput): Docker.Containe
     Image: specification.image,
     ...(specification.entrypoint === undefined ? {} : { Entrypoint: [...specification.entrypoint] }),
     Cmd: [...specification.command],
-    Env: environment(input),
+    Env: Object.entries(specification.environment).map(([name, value]) => `${name}=${value}`),
     Labels: { ...specification.labels, ...input.labels },
     ExposedPorts: { [port]: {} },
+
+    // Set here, so any stop naming no grace period, the CLI's included, still gives the backend its own.
+    StopTimeout: specification.stopGraceSeconds,
 
     // Nothing is published on the host: a backend is reachable only from the agent's own network.
     NetworkingConfig: { EndpointsConfig: { [input.network]: {} } },
@@ -50,10 +46,10 @@ export function containerCreateBody(input: IContainerBodyInput): Docker.Containe
 
       NetworkMode: input.network,
 
-      DeviceRequests: deviceRequests(input),
+      DeviceRequests: deviceRequests(specification),
 
       // A tmpfs, so only the pages a backend writes are ever backed by host memory.
-      ShmSize: input.container.sharedMemoryBytes,
+      ShmSize: specification.sharedMemoryBytes,
 
       // A backend serves inference and never needs to forge a frame; keeping it would let one spoof its neighbours.
       CapDrop: ['NET_RAW'],
@@ -67,25 +63,8 @@ export function containerCreateBody(input: IContainerBodyInput): Docker.Containe
   };
 }
 
-function environment(input: IContainerBodyInput): string[] {
-  const declared = Object.entries(input.specification.environment).map(([name, value]) => `${name}=${value}`);
-  const devices = input.specification.devices.map(device => device.deviceKey).join(',');
-
-  if (input.container.devicePresentation === DevicePresentation.ENVIRONMENT) {
-    return [...declared, `${VISIBLE_DEVICES_VARIABLE}=${devices}`];
-  }
-
-  return input.container.pinOrderedDevices === true && devices.length > 0
-    ? [...declared, `${CUDA_ORDER_VARIABLE}=${devices}`]
-    : declared;
-}
-
-function deviceRequests(input: IContainerBodyInput): Docker.DeviceRequest[] | undefined {
-  if (input.container.devicePresentation !== DevicePresentation.DEVICE_REQUEST) {
-    return undefined;
-  }
-
-  const deviceIds = input.specification.devices.map(device => device.deviceKey);
+function deviceRequests(specification: IContainerSpecification): Docker.DeviceRequest[] | undefined {
+  const deviceIds = specification.devices.map(device => device.deviceKey);
 
   return deviceIds.length === 0
     ? undefined

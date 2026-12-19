@@ -9,7 +9,7 @@ import { EventPartyType, EventSeverity, EventType } from '@libs/dto';
 import { Preset } from './entities/preset.entity';
 
 import { ConfigurationService } from '../configuration/configuration.service';
-import { EventService } from '../event/event.service';
+import { EventService, IEventActor } from '../event/event.service';
 import { ModelReferenceService } from '../model/model-reference.service';
 import { ModelService } from '../model/model.service';
 
@@ -64,7 +64,7 @@ export class PresetService implements OnModuleInit, IModelUsageSource {
   }
 
   @Transactional()
-  async create(definition: IPresetDefinition, actorId: number): Promise<Preset> {
+  async create(definition: IPresetDefinition, actor: IEventActor): Promise<Preset> {
     const name = definition.name.trim();
     const description = definition.description.trim();
 
@@ -72,6 +72,7 @@ export class PresetService implements OnModuleInit, IModelUsageSource {
     this.checkBackendIsKnown(definition.backend);
 
     const stored = this.configurationService.derive(definition.document, definition.backend);
+    this.configurationService.checkUnplaced(stored.configuration);
     await this.modelReferenceService.checkIntroduced(
       { backend: definition.backend, configuration: {} },
       { backend: definition.backend, configuration: stored.configuration }
@@ -86,8 +87,7 @@ export class PresetService implements OnModuleInit, IModelUsageSource {
     await this.presetRepository.insert(preset);
 
     await this.eventService.recordEvent(EventType.PRESET_CREATED, EventSeverity.INFO, {
-      actorType: EventPartyType.USER,
-      actorId: `${actorId}`,
+      ...actor,
       subjectType: EventPartyType.PRESET,
       subjectId: `${preset.id}`,
       message: `Created preset **${preset.name}**`,
@@ -149,7 +149,7 @@ export class PresetService implements OnModuleInit, IModelUsageSource {
    * so a deployment inheriting a relaunch-required key this moved reads as out of date.
    */
   @Transactional()
-  async update(presetId: number, fields: IPresetFields, actorId: number): Promise<void> {
+  async update(presetId: number, fields: IPresetFields, actor: IEventActor): Promise<void> {
     const preset = await this.findWithThrow(presetId);
 
     const name = fields.name.trim();
@@ -161,6 +161,7 @@ export class PresetService implements OnModuleInit, IModelUsageSource {
     }
 
     const stored = this.configurationService.derive(fields.document, preset.backend);
+    this.configurationService.checkUnplaced(stored.configuration);
     await this.modelReferenceService.checkIntroduced(
       { backend: preset.backend, configuration: preset.configuration },
       { backend: preset.backend, configuration: stored.configuration }
@@ -178,8 +179,7 @@ export class PresetService implements OnModuleInit, IModelUsageSource {
     await this.presetReferenceRegistry.configurationChanged(preset.id);
 
     await this.eventService.recordEvent(EventType.PRESET_UPDATED, EventSeverity.INFO, {
-      actorType: EventPartyType.USER,
-      actorId: `${actorId}`,
+      ...actor,
       subjectType: EventPartyType.PRESET,
       subjectId: `${preset.id}`,
       message: `Updated preset **${name}**`,
@@ -189,7 +189,7 @@ export class PresetService implements OnModuleInit, IModelUsageSource {
 
   /** Refused while anything registered with `PresetReferenceRegistry` still points at the preset. */
   @Transactional()
-  async remove(presetId: number, actorId: number): Promise<void> {
+  async remove(presetId: number, actor: IEventActor): Promise<void> {
     const preset = await this.findWithThrow(presetId);
     const references = await this.presetReferenceRegistry.findReferences(preset.id);
 
@@ -202,8 +202,7 @@ export class PresetService implements OnModuleInit, IModelUsageSource {
     await this.presetRepository.delete({ id: preset.id });
 
     await this.eventService.recordEvent(EventType.PRESET_DELETED, EventSeverity.INFO, {
-      actorType: EventPartyType.USER,
-      actorId: `${actorId}`,
+      ...actor,
       subjectType: EventPartyType.PRESET,
       subjectId: `${preset.id}`,
       message: `Deleted preset **${preset.name}**`,

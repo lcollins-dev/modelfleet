@@ -18,6 +18,7 @@ import { IPresetDefinition, PresetService } from '@/core/preset/preset.service';
 
 import { ModelUsageRegistry } from '@/core/model/model-usage.registry';
 import { PresetReferenceRegistry } from '@/core/preset/preset-reference.registry';
+import { TEST_API_KEY_ACTOR, TEST_USER_ACTOR } from '@/test/event-actor.factory';
 import { buildModel } from '@/test/model.factory';
 import { buildPreset, TEST_PRESET_ID as PRESET_ID } from '@/test/preset.factory';
 import { issuePathsFrom } from '@/test/validation';
@@ -27,7 +28,6 @@ vi.mock('typeorm-transactional', () => {
   return { Transactional: transactionalDecorator };
 });
 
-const ACTOR_ID = 7;
 const PROJECTOR_ID = 77;
 const PROJECTOR_FINGERPRINT = 'b'.repeat(64);
 
@@ -107,7 +107,7 @@ describe('PresetService', () => {
     it('stores a fingerprint the catalogue holds as a projector', async () => {
       modelService.findByFingerprints.mockResolvedValue(new Map([[PROJECTOR_FINGERPRINT, buildProjector()]]));
 
-      const preset = await presetService.create(definition({ document }), ACTOR_ID);
+      const preset = await presetService.create(definition({ document }), TEST_USER_ACTOR);
 
       expect(preset.configuration).toMatchObject({ mmproj: PROJECTOR_FINGERPRINT });
     });
@@ -115,7 +115,9 @@ describe('PresetService', () => {
     it('refuses a fingerprint the catalogue does not hold, rather than leaving it for every deployment', async () => {
       modelService.findByFingerprints.mockResolvedValue(new Map());
 
-      await expect(presetService.create(definition({ document }), ACTOR_ID)).rejects.toThrow('not in the catalogue');
+      await expect(presetService.create(definition({ document }), TEST_USER_ACTOR)).rejects.toThrow(
+        'not in the catalogue'
+      );
       expect(presetRepository.insert).not.toHaveBeenCalled();
     });
 
@@ -124,7 +126,7 @@ describe('PresetService', () => {
         new Map([[PROJECTOR_FINGERPRINT, buildProjector({ type: ModelType.LORA, name: 'Gemma LoRA' })]])
       );
 
-      await expect(presetService.create(definition({ document }), ACTOR_ID)).rejects.toThrow(
+      await expect(presetService.create(definition({ document }), TEST_USER_ACTOR)).rejects.toThrow(
         'Projector requires a multimodal projector. Gemma LoRA is a LoRA adapter'
       );
     });
@@ -133,7 +135,7 @@ describe('PresetService', () => {
       modelService.findByFingerprints.mockResolvedValue(new Map());
 
       await expect(
-        presetService.update(PRESET_ID, { name: 'Single 4090', description: '', document }, ACTOR_ID)
+        presetService.update(PRESET_ID, { name: 'Single 4090', description: '', document }, TEST_USER_ACTOR)
       ).rejects.toThrow('not in the catalogue');
       expect(presetRepository.update).not.toHaveBeenCalled();
     });
@@ -144,7 +146,7 @@ describe('PresetService', () => {
       presetRepository.findOne.mockResolvedValue(buildPreset({ configuration: { mmproj: PROJECTOR_FINGERPRINT } }));
       modelService.findByFingerprints.mockResolvedValue(new Map([[PROJECTOR_FINGERPRINT, retyped]]));
 
-      await presetService.update(PRESET_ID, { name: 'Renamed', description: '', document }, ACTOR_ID);
+      await presetService.update(PRESET_ID, { name: 'Renamed', description: '', document }, TEST_USER_ACTOR);
 
       expect(presetRepository.update).toHaveBeenCalled();
     });
@@ -170,7 +172,7 @@ describe('PresetService', () => {
 
   describe('create', () => {
     it('stores the document and the form derived from it together', async () => {
-      const preset = await presetService.create(definition(), ACTOR_ID);
+      const preset = await presetService.create(definition(), TEST_USER_ACTOR);
 
       expect(preset.document).toBe('image: llama:latest\nthreads: 16\n');
       expect(preset.configuration).toEqual({ image: 'llama:latest', threads: 16 });
@@ -178,34 +180,47 @@ describe('PresetService', () => {
       expect(presetRepository.insert).toHaveBeenCalledWith(preset);
     });
 
-    it('records the creation against the actor', async () => {
-      await presetService.create(definition(), ACTOR_ID);
+    it.each([
+      ['a user', TEST_USER_ACTOR],
+      ['an API key', TEST_API_KEY_ACTOR],
+    ])('records the creation against the actor, %s', async (_name, actor) => {
+      await presetService.create(definition(), actor);
 
       expect(eventService.recordEvent).toHaveBeenCalledWith(
         EventType.PRESET_CREATED,
         expect.anything(),
-        expect.objectContaining({ actorType: EventPartyType.USER, subjectType: EventPartyType.PRESET })
+        expect.objectContaining({ ...actor, subjectType: EventPartyType.PRESET })
       );
     });
 
     it('refuses a name another preset already holds', async () => {
       nameTaken = true;
 
-      await expect(presetService.create(definition(), ACTOR_ID)).rejects.toThrow('already exists');
+      await expect(presetService.create(definition(), TEST_USER_ACTOR)).rejects.toThrow('already exists');
     });
 
     it('refuses a document the backend declaration rejects', async () => {
       await expect(
         issuePathsFrom(() =>
-          presetService.create(definition({ document: 'image: llama:latest\nthreads: 0\n' }), ACTOR_ID)
+          presetService.create(definition({ document: 'image: llama:latest\nthreads: 0\n' }), TEST_USER_ACTOR)
         )
       ).resolves.toEqual(['threads']);
 
       expect(presetRepository.insert).not.toHaveBeenCalled();
     });
 
+    it('refuses a preset setting a placement, under the placement field', async () => {
+      await expect(
+        issuePathsFrom(() =>
+          presetService.create(definition({ document: 'placement:\n  nodeIds: [1]\n' }), TEST_USER_ACTOR)
+        )
+      ).resolves.toEqual(['placement']);
+
+      expect(presetRepository.insert).not.toHaveBeenCalled();
+    });
+
     it('stores no image where the document names none, leaving the backend its tested one', async () => {
-      const preset = await presetService.create(definition({ document: 'threads: 16\n' }), ACTOR_ID);
+      const preset = await presetService.create(definition({ document: 'threads: 16\n' }), TEST_USER_ACTOR);
 
       expect(preset.configuration).toEqual({ threads: 16 });
     });
@@ -213,7 +228,11 @@ describe('PresetService', () => {
 
   describe('update', () => {
     it('revalidates the document against the backend the preset was created with', async () => {
-      await presetService.update(PRESET_ID, { name: 'Single 4090', description: '', document: 'image: a\n' }, ACTOR_ID);
+      await presetService.update(
+        PRESET_ID,
+        { name: 'Single 4090', description: '', document: 'image: a\n' },
+        TEST_USER_ACTOR
+      );
 
       expect(presetRepository.update).toHaveBeenCalledWith(
         { id: PRESET_ID },
@@ -228,23 +247,41 @@ describe('PresetService', () => {
         onPresetConfigurationChanged,
       });
 
-      await presetService.update(PRESET_ID, { name: 'Single 4090', description: '', document: 'image: a\n' }, ACTOR_ID);
+      await presetService.update(
+        PRESET_ID,
+        { name: 'Single 4090', description: '', document: 'image: a\n' },
+        TEST_USER_ACTOR
+      );
 
       expect(onPresetConfigurationChanged).toHaveBeenCalledWith(PRESET_ID);
+    });
+
+    it('refuses a preset setting a placement, under the placement field', async () => {
+      await expect(
+        issuePathsFrom(() =>
+          presetService.update(
+            PRESET_ID,
+            { name: 'Single 4090', description: '', document: 'placement:\n  nodeIds: [1]\n' },
+            TEST_USER_ACTOR
+          )
+        )
+      ).resolves.toEqual(['placement']);
+
+      expect(presetRepository.update).not.toHaveBeenCalled();
     });
 
     it('refuses a rename onto a name another preset holds', async () => {
       nameTaken = true;
 
       await expect(
-        presetService.update(PRESET_ID, { name: 'Dual 3090', description: '', document: 'image: a\n' }, ACTOR_ID)
+        presetService.update(PRESET_ID, { name: 'Dual 3090', description: '', document: 'image: a\n' }, TEST_USER_ACTOR)
       ).rejects.toThrow('already exists');
     });
   });
 
   describe('remove', () => {
     it('deletes a preset nothing references', async () => {
-      await presetService.remove(PRESET_ID, ACTOR_ID);
+      await presetService.remove(PRESET_ID, TEST_USER_ACTOR);
 
       expect(presetRepository.delete).toHaveBeenCalledWith({ id: PRESET_ID });
     });
@@ -255,7 +292,7 @@ describe('PresetService', () => {
         onPresetConfigurationChanged: () => Promise.resolve(),
       });
 
-      await expect(presetService.remove(PRESET_ID, ACTOR_ID)).rejects.toThrow(
+      await expect(presetService.remove(PRESET_ID, TEST_USER_ACTOR)).rejects.toThrow(
         'This preset is in use by deployment "llama-chat"'
       );
 

@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { BackendField, BackendFieldType, BackendId, BackendDeclaration, ModelFormat } from '@libs/backends';
+import {
+  BackendField,
+  BackendFieldType,
+  BackendId,
+  BackendDeclaration,
+  environmentField,
+  ModelFormat,
+  FleetKey,
+} from '@libs/backends';
 import { ConfigurationSource } from '@libs/dto';
 
 import { ConfigurationValueService } from '@/core/configuration/configuration-value.service';
@@ -21,6 +29,11 @@ const declaration = (names: string[]): BackendDeclaration => ({
 
 const LLAMA_CPP = declaration(['image', 'threads', 'gpuLayers', 'chatTemplate', 'extraFlags']);
 const OTHER_BACKEND = declaration(['gpuLayers', 'extraFlags']);
+
+const WITH_ENVIRONMENT: BackendDeclaration = {
+  ...LLAMA_CPP,
+  fields: [...LLAMA_CPP.fields, environmentField({ group: 'general' })],
+};
 
 const DECLARED_IMAGE = 'llama.cpp:tested';
 const DECLARED_SPLIT = [0.5, 0.5];
@@ -106,6 +119,47 @@ describe('EffectiveConfigurationService', () => {
       );
 
       expect(resolved.configuration).toEqual({ extraFlags: ['--mlock'] });
+    });
+
+    it("sets the deployment's environment variables over the preset's one name at a time", () => {
+      const resolved = effectiveConfigurationService.resolve(
+        BackendId.LLAMA_CPP,
+        WITH_ENVIRONMENT,
+        { environment: { HF_HOME: '/cache', OMP_NUM_THREADS: '8' } },
+        { environment: { OMP_NUM_THREADS: '4', EXTRA: '1' } }
+      );
+
+      expect(resolved.entries).toEqual([
+        {
+          key: 'environment',
+          value: { HF_HOME: '/cache', OMP_NUM_THREADS: '4', EXTRA: '1' },
+          source: ConfigurationSource.DEPLOYMENT,
+          presetValue: { HF_HOME: '/cache', OMP_NUM_THREADS: '8' },
+          modelled: true,
+        },
+      ]);
+    });
+
+    it("drops a variable the preset unsets from a deployment that inherits the preset's environment", () => {
+      const resolved = effectiveConfigurationService.resolve(
+        BackendId.LLAMA_CPP,
+        WITH_ENVIRONMENT,
+        { environment: { HF_TOKEN: null, HF_HOME: '/cache' } },
+        {}
+      );
+
+      expect(resolved.configuration).toEqual({ environment: { HF_HOME: '/cache' } });
+    });
+
+    it('drops a variable the deployment unsets though its preset never set it', () => {
+      const resolved = effectiveConfigurationService.resolve(
+        BackendId.LLAMA_CPP,
+        WITH_ENVIRONMENT,
+        {},
+        { environment: { HF_TOKEN: null, HF_HOME: '/cache' } }
+      );
+
+      expect(resolved.configuration).toEqual({ environment: { HF_HOME: '/cache' } });
     });
 
     it('reads a null override as a value the deployment sets, not as an absent key', () => {
@@ -250,18 +304,51 @@ describe('EffectiveConfigurationService', () => {
       const resolved = effectiveConfigurationService.resolve(
         BackendId.LLAMA_CPP,
         LLAMA_CPP,
-        { zzz: 1, gpuLayers: 99, aaa: 2, replicas: 2 },
-        { threads: 8, image: 'llama:latest' }
+        { zzz: 1, gpuLayers: 99, aaa: 2, vramGib: 12, idleTimeout: '5m', replicas: 2 },
+        { threads: 8, image: 'llama:latest', placement: { nodeIds: [1] } }
       );
 
       expect(resolved.entries.map(entry => entry.key)).toEqual([
         'replicas',
+        'placement',
+        'idleTimeout',
+        'vramGib',
         'image',
         'threads',
         'gpuLayers',
         'aaa',
         'zzz',
       ]);
+    });
+  });
+
+  describe('inheritsChange', () => {
+    const change = { before: { threads: 16, environment: { A: '1' } }, after: { threads: 8, environment: { A: '2' } } };
+
+    it('reaches a deployment that does not hold the key', () => {
+      expect(effectiveConfigurationService.inheritsChange(WITH_ENVIRONMENT, 'threads', change, {})).toBe(true);
+    });
+
+    it('misses a deployment whose own value replaces the preset value whole', () => {
+      expect(effectiveConfigurationService.inheritsChange(WITH_ENVIRONMENT, 'threads', change, { threads: 4 })).toBe(
+        false
+      );
+    });
+
+    it('reaches a deployment whose own environment leaves the changed variable to the preset', () => {
+      const overrides = { environment: { B: '1' } };
+
+      expect(effectiveConfigurationService.inheritsChange(WITH_ENVIRONMENT, 'environment', change, overrides)).toBe(
+        true
+      );
+    });
+
+    it('misses a deployment whose own environment sets the changed variable itself', () => {
+      const overrides = { environment: { A: 'own' } };
+
+      expect(effectiveConfigurationService.inheritsChange(WITH_ENVIRONMENT, 'environment', change, overrides)).toBe(
+        false
+      );
     });
   });
 
@@ -282,6 +369,18 @@ describe('EffectiveConfigurationService', () => {
 
     it('keeps a fleet key, which no backend declares and every backend reads', () => {
       expect(effectiveConfigurationService.orphanedKeys(LLAMA_CPP, OTHER_BACKEND, { replicas: 2 })).toEqual([]);
+    });
+
+    it('lists a fleet key the new backend does not support', () => {
+      const declining: BackendDeclaration = { ...OTHER_BACKEND, unsupportedFleetKeys: [FleetKey.REPLICAS] };
+
+      expect(effectiveConfigurationService.orphanedKeys(LLAMA_CPP, declining, { replicas: 2 })).toEqual(['replicas']);
+    });
+
+    it('keeps a fleet key the backend already did not support, for saving to refuse', () => {
+      const declining: BackendDeclaration = { ...OTHER_BACKEND, unsupportedFleetKeys: [FleetKey.REPLICAS] };
+
+      expect(effectiveConfigurationService.orphanedKeys(declining, declining, { replicas: 2 })).toEqual([]);
     });
 
     it('keeps a key neither backend models, so the escape hatch survives the swap', () => {
@@ -322,15 +421,15 @@ describe('EffectiveConfigurationService', () => {
     });
 
     it('leaves a nested mapping written in another key order alone', () => {
-      const before = { placement: { spreadAcrossNodes: true, nodeIds: [1, 2] } };
-      const after = { placement: { nodeIds: [1, 2], spreadAcrossNodes: true } };
+      const before = { placement: { gpus: [{ nodeId: 1, deviceKey: 'GPU-a' }], nodeIds: [1, 2] } };
+      const after = { placement: { nodeIds: [1, 2], gpus: [{ nodeId: 1, deviceKey: 'GPU-a' }] } };
 
       expect(effectiveConfigurationService.changedKeys(before, after)).toEqual([]);
     });
 
     it('lists a nested mapping that gained a key', () => {
       const before = { placement: { nodeIds: [1] } };
-      const after = { placement: { nodeIds: [1], spreadAcrossNodes: true } };
+      const after = { placement: { nodeIds: [1], gpus: [{ nodeId: 1, deviceKey: 'GPU-a' }] } };
 
       expect(effectiveConfigurationService.changedKeys(before, after)).toEqual(['placement']);
     });

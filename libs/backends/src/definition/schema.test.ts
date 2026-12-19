@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { llamaCppDefinition } from '../backends/llama-cpp/definition';
 import { vllmOmniDefinition } from '../backends/vllm-omni/definition';
 import { vllmDefinition } from '../backends/vllm/definition';
-import { BackendFieldType } from '../configuration';
+import { BackendField, BackendFieldType } from '../configuration';
 import { LaunchMode } from '../launch';
+import { ModelTask } from '../model';
 import { BackendDefinition } from './definition';
-import { BackendOperation, StreamDialect } from './operation';
 import { IDefinitionIssue, validateDefinition } from './schema';
+import { BackendOperation, StreamDialect } from './serving/operation';
 import { StageSharesLaunch, VramDefinition, VramLaunchKind, VramSource } from './vram';
 
 const issuesOf = (overrides: Partial<BackendDefinition>): readonly unknown[] =>
@@ -32,6 +33,14 @@ describe('validateDefinition', () => {
     expect(validateDefinition(llamaCppDefinition)).toEqual({ definition: llamaCppDefinition, issues: [] });
   });
 
+  it('refuses a device field where the definition names no card for any image', () => {
+    const messages = validateDefinition({ ...llamaCppDefinition, deviceNames: undefined }).issues.map(
+      issue => issue.message
+    );
+
+    expect(messages).toEqual(['needs card names in deviceNames', 'needs card names in deviceNames']);
+  });
+
   it('names an unknown placeholder by its group and element', () => {
     expect(
       issuesOf({
@@ -49,27 +58,56 @@ describe('validateDefinition', () => {
     ]);
   });
 
+  it('names a param naming no declared field, in a task group', () => {
+    expect(issuesOf({ taskArgv: { [ModelTask.EMBEDDING]: [['--ctx', '{{param.ctx}}']] } })).toEqual([
+      { path: 'taskArgv.embedding[0][1]', message: '{{param.ctx}} names no declared field' },
+    ]);
+  });
+
   it.each([
     'NVIDIA_VISIBLE_DEVICES',
     'NVIDIA_DRIVER_CAPABILITIES',
     'CUDA_VISIBLE_DEVICES',
     'HIP_VISIBLE_DEVICES',
     'ROCR_VISIBLE_DEVICES',
-  ])('refuses %s, since the agent owns device presentation', name => {
-    expect(issuesOf({ environment: { [name]: 'all' } })).toEqual([
-      { path: `environment.${name}`, message: "is reserved for the agent's device presentation" },
-    ]);
+  ])('refuses %s, since the renderer owns device presentation', name => {
+    expect(issuesOf({ environment: { [name]: 'all' } })).toContainEqual({
+      path: `environment.${name}`,
+      message: 'is reserved, since the renderer sets the devices an instance sees',
+    });
   });
 
   it('names a placeholder problem in an environment value', () => {
-    expect(issuesOf({ environment: { HF_HOME: '{{cache}}' } })).toEqual([
-      { path: 'environment.HF_HOME', message: '{{cache}} is not a placeholder' },
-    ]);
+    expect(issuesOf({ environment: { HF_HOME: '{{cache}}' } })).toContainEqual({
+      path: 'environment.HF_HOME',
+      message: '{{cache}} is not a placeholder',
+    });
+  });
+
+  it('refuses a field writing a variable the definition sets', () => {
+    const fields = llamaCppDefinition.declaration.fields.map(field =>
+      field.name === 'contextSize' ? { ...field, flag: undefined, variable: 'HF_HUB_OFFLINE' } : field
+    );
+    const declaration = { ...llamaCppDefinition.declaration, fields: [...fields] };
+    const index = fields.findIndex(field => field.name === 'contextSize');
+
+    expect(issuesOf({ environment: {}, declaration })).toEqual([]);
+    expect(
+      issuesOf({
+        environment: { HF_HUB_OFFLINE: '1' },
+        declaration: {
+          ...declaration,
+          fields: fields.map(field =>
+            field.name === 'environment' ? { ...field, reserved: ['HF_HUB_OFFLINE'] } : field
+          ),
+        },
+      })
+    ).toEqual([{ path: `declaration.fields[${index}].variable`, message: 'is reserved by the definition' }]);
   });
 
   it('refuses a placeholder in the entrypoint, which is passed as written', () => {
     expect(issuesOf({ entrypoint: ['/bin/serve', '{{port}}'] })).toEqual([
-      { path: 'entrypoint[1]', message: 'is passed as written, so it takes no placeholder' },
+      { path: 'entrypoint[1]', message: 'is passed as written and cannot contain placeholders' },
     ]);
   });
 
@@ -86,7 +124,7 @@ describe('validateDefinition', () => {
     const declaration = { ...vllmOmniDefinition.declaration, fields };
 
     expect(issuesOfOmni({ declaration })).toEqual([
-      { path: 'vram.estimate.gibField', message: 'gpuMemoryGib must be bounded above 0' },
+      { path: 'vram.estimate.gibField', message: 'gpuMemoryGib must have a minimum greater than 0' },
     ]);
   });
 
@@ -133,7 +171,46 @@ describe('validateDefinition', () => {
     const vram: VramDefinition = { ...stageShares(), estimate: { source: VramSource.NONE } };
 
     expect(issuesOfOmni({ vram })).toEqual([
-      { path: 'vram.launch', message: 'splits a stated size, so it takes a size estimate' },
+      { path: 'vram.launch', message: 'splits a stated size and needs a size estimate' },
+    ]);
+  });
+
+  it('refuses a stage field naming no declared boolean field', () => {
+    const vram = stageShares({
+      stageFields: [
+        { field: 'eager', key: 'enforce_eager' },
+        { field: 'gpuMemoryGib', key: 'enforce_eager' },
+      ],
+    });
+
+    expect(issuesOfOmni({ vram })).toEqual([
+      { path: 'vram.launch.stageFields[0].field', message: 'eager names no declared boolean field' },
+      { path: 'vram.launch.stageFields[1].field', message: 'gpuMemoryGib names no declared boolean field' },
+    ]);
+  });
+
+  it('refuses a stage field that passes a flag of its own, which would reach every stage too', () => {
+    const vram = stageShares({ stageFields: [{ field: 'trustRemoteCode', key: 'trust_remote_code' }] });
+
+    expect(issuesOfOmni({ vram })).toEqual([
+      { path: 'vram.launch.stageFields[0].field', message: 'trustRemoteCode must pass no flag of its own' },
+    ]);
+  });
+
+  it('refuses a stage field that sets a variable of its own, which would reach every stage too', () => {
+    const { declaration } = vllmOmniDefinition;
+    const eager: BackendField = {
+      name: 'eager',
+      variable: 'EXAMPLE_EAGER',
+      label: 'Eager',
+      description: 'Runs without graphs.',
+      group: 'advanced',
+      type: BackendFieldType.BOOLEAN,
+    };
+    const vram = stageShares({ stageFields: [{ field: 'eager', key: 'enforce_eager' }] });
+
+    expect(issuesOfOmni({ declaration: { ...declaration, fields: [...declaration.fields, eager] }, vram })).toEqual([
+      { path: 'vram.launch.stageFields[0].field', message: 'eager must set no variable of its own' },
     ]);
   });
 
@@ -153,7 +230,20 @@ describe('validateDefinition', () => {
     };
 
     expect(validateDefinition({ ...vllmDefinition, operations }).issues).toEqual([
-      { path: 'operations.transcription.voices', message: 'is listed for speech alone' },
+      { path: 'operations.transcription.voices', message: 'is supported only for speech' },
+    ]);
+  });
+
+  it.each([
+    ['names no declared field', 'servesRerank'],
+    ['names a field that is not boolean', 'pooling'],
+  ])('refuses an operation setting that %s', (_, setting) => {
+    const operations = {
+      [BackendOperation.RERANK]: { path: '/v1/rerank', responseFormats: null, streaming: StreamDialect.NONE, setting },
+    };
+
+    expect(issuesOf({ operations })).toEqual([
+      { path: 'operations.rerank.setting', message: `${setting} names no declared boolean field` },
     ]);
   });
 
@@ -180,29 +270,14 @@ describe('validateDefinition', () => {
   });
 
   it('refuses a definition naming no image', () => {
-    expect(issuesOf({ images: {} })).toContainEqual({ path: 'images', message: 'must name a cuda or a cpu image' });
+    expect(issuesOf({ images: {} })).toContainEqual({ path: 'images', message: 'must include a cuda or cpu image' });
   });
 
   it('refuses a definition naming only an image no placement selects', () => {
     expect(issuesOf({ images: { rocm: 'engine:rocm' } })).toContainEqual({
       path: 'images',
-      message: 'must name a cuda or a cpu image',
+      message: 'must include a cuda or cpu image',
     });
-  });
-
-  it('refuses an image default other than the one image every variant names', () => {
-    const imageIndex = llamaCppDefinition.declaration.fields.findIndex(field => field.name === 'image');
-    const fields = llamaCppDefinition.declaration.fields.map(field =>
-      field.name === 'image' && field.type === BackendFieldType.TEXT ? { ...field, default: 'engine:cuda' } : field
-    );
-    const declaration = { ...llamaCppDefinition.declaration, fields };
-
-    expect(issuesOf({ images: { cuda: 'engine:cuda', cpu: 'engine:cpu' }, declaration })).toEqual([
-      {
-        path: `declaration.fields[${imageIndex}].default`,
-        message: 'must be unset, since no one image serves every placement',
-      },
-    ]);
   });
 
   it('refuses a model mount that climbs out with ..', () => {
@@ -244,7 +319,8 @@ describe('validateDefinition', () => {
   });
 
   it('refuses a field declared twice', () => {
-    const fields = [...llamaCppDefinition.declaration.fields, llamaCppDefinition.declaration.fields[1]];
+    const contextSize = llamaCppDefinition.declaration.fields.filter(field => field.name === 'contextSize');
+    const fields = [...llamaCppDefinition.declaration.fields, ...contextSize];
     const declaration = { ...llamaCppDefinition.declaration, fields };
 
     expect(issuesOf({ declaration })).toEqual([
@@ -255,7 +331,7 @@ describe('validateDefinition', () => {
   it('refuses an environment name that is not a variable name', () => {
     const environment = Object.fromEntries([['HF HOME', '/cache']]);
 
-    expect(issuesOf({ environment }).map(issue => (issue as { path: string }).path)).toEqual(['environment.HF HOME']);
+    expect(issuesOf({ environment }).map(issue => (issue as { path: string }).path)).toContain('environment.HF HOME');
   });
 
   it('refuses a format version this code does not read', () => {
@@ -266,7 +342,10 @@ describe('validateDefinition', () => {
 
   it('refuses a configured share read from a field not bounded to a share of each card', () => {
     expect(issuesOf({ vram: { estimate: { source: VramSource.CONFIGURATION, fractionField: 'ropeScale' } } })).toEqual([
-      { path: 'vram.estimate.fractionField', message: 'ropeScale must be bounded above 0 and to at most 1' },
+      {
+        path: 'vram.estimate.fractionField',
+        message: 'ropeScale must have a minimum greater than 0 and a maximum of at most 1',
+      },
     ]);
   });
 });

@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
-import { ServeStaticModule } from '@nestjs/serve-static';
 
-import { ConfigService } from './config/config.service';
+import { ApiEntryPointService } from './api/api-entry-point.service';
+import { GatewayEntryPointService } from './gateway/gateway-entry-point.service';
 
 import { ApiModule } from './api/api.module';
 import { ConfigModule } from './config/config.module';
@@ -20,9 +20,10 @@ import { EmailModule } from './email/email.module';
 import { EntryPointModule } from './entry-point/entry-point.module';
 import { GatewayModule } from './gateway/gateway.module';
 import { LoggerModule } from './logger/logger.module';
+import { McpModule } from './mcp/mcp.module';
+import { WebAppModule } from './web-app/web-app.module';
 
-// serve-static tests `path + '/'`, so this covers `/api` and `/v1` too.
-const WEB_EXCLUDED_PATHS = ['/api/{*path}', '/v1/{*path}'];
+import { Listener } from './entry-point/entry-point';
 
 @Module({
   imports: [
@@ -32,7 +33,13 @@ const WEB_EXCLUDED_PATHS = ['/api/{*path}', '/v1/{*path}'];
     EmailModule,
     ApiModule,
     GatewayModule,
-    EntryPointModule,
+    McpModule,
+    EntryPointModule.forRoot({
+      unrouted: {
+        [Listener.MANAGEMENT]: ApiEntryPointService,
+        [Listener.GATEWAY]: GatewayEntryPointService,
+      },
+    }),
     AgentModule,
     ApiKeyModule,
     GpuModule,
@@ -43,18 +50,7 @@ const WEB_EXCLUDED_PATHS = ['/api/{*path}', '/v1/{*path}'];
     SupervisorModule,
     TelemetryModule,
     DownloadModule,
-    ServeStaticModule.forRootAsync({
-      useFactory: (configService: ConfigService) =>
-        configService.webRootPath === ''
-          ? []
-          : [
-              {
-                rootPath: configService.webRootPath,
-                exclude: WEB_EXCLUDED_PATHS,
-              },
-            ],
-      inject: [ConfigService],
-    }),
+    WebAppModule,
   ],
 })
 export class AppModule {}

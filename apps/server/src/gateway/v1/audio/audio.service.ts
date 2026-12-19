@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Request, Response } from 'express';
 
 import { BackendOperation, IVoice, readVoices } from '@libs/backends';
-import { SPEECH_STREAM_FORMAT_SSE, SpeechRequest } from '@libs/backends/openai';
+import { SpeechRequest } from '@libs/backends/openai';
 
 import { ApiKey } from '@/core/api-key/entities/api-key.entity';
 import { VoiceList } from '@/core/voice/entities/voice-list.entity';
@@ -21,6 +21,7 @@ const STREAM_FIELD = 'stream';
 /** What pydantic, which vLLM and OpenAI's own server parse a form with, reads as true. */
 const TRUE_FORM_VALUES = new Set(['true', '1', 'yes', 'on', 't', 'y']);
 const STREAM_FORMAT_PARAMETER = 'stream_format';
+const SPEECH_STREAM_FORMAT_SSE = 'sse';
 
 export type TranscriptionOperation = BackendOperation.TRANSCRIPTION | BackendOperation.TRANSLATION;
 

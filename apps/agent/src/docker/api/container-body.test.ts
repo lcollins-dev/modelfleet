@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { BackendId, DevicePresentation, ContainerSettings } from '@libs/backends';
+import { BackendId, ProbeMethod } from '@libs/backends';
 import { BACKEND_LABEL, IContainerSpecification, INSTANCE_LABEL } from '@libs/backends/runtime';
 
 import { containerCreateBody, IContainerBodyInput } from '@/docker/api/container-body';
@@ -10,30 +10,23 @@ const PORT_KEY = '8080/tcp';
 const NETWORK = 'modelfleet-instances';
 const SUPERVISION_LABEL = 'modelfleet.test';
 
-const container = (overrides: Partial<ContainerSettings> = {}): ContainerSettings => ({
-  multiDevice: true,
-  cpuOffload: true,
-  devicePresentation: DevicePresentation.DEVICE_REQUEST,
-  stopGraceSeconds: 30,
-  sharedMemoryBytes: 1024 * 1024 * 1024,
-  ...overrides,
-});
-
 const specification = (overrides: Partial<IContainerSpecification> = {}): IContainerSpecification => ({
   image: 'ghcr.io/ggml-org/llama.cpp:server-cuda',
   command: ['--model', '/models/model.gguf'],
   environment: { LLAMA_LOG: 'debug' },
   devices: [{ deviceKey: TEST_DEVICE_KEY }],
   mounts: [{ hostPath: '/srv/models/model.gguf', containerPath: '/models/model.gguf', readOnly: true }],
+  sharedMemoryBytes: 1024 * 1024 * 1024,
   labels: { [INSTANCE_LABEL]: TEST_INSTANCE_KEY, [BACKEND_LABEL]: BackendId.LLAMA_CPP },
   port: 8080,
+  readiness: { probe: { method: ProbeMethod.GET, path: '/health', passStatuses: [200] }, startTimeoutMs: 600_000 },
+  stopGraceSeconds: 30,
   ...overrides,
 });
 
 const input = (overrides: Partial<IContainerBodyInput> = {}): IContainerBodyInput => ({
   instanceKey: TEST_INSTANCE_KEY,
   specification: specification(),
-  container: container(),
   labels: { [SUPERVISION_LABEL]: 'agent' },
   network: NETWORK,
   ...overrides,
@@ -69,33 +62,18 @@ describe('containerCreateBody', () => {
     ]);
   });
 
-  it('orders the requested devices as pinned for a backend that asks, so it reads a per-device argument in pin order', () => {
-    const devices = [{ deviceKey: 'GPU-cccc' }, { deviceKey: 'GPU-aaaa' }, { deviceKey: 'GPU-bbbb' }];
-    const body = containerCreateBody(
-      input({ specification: specification({ devices }), container: container({ pinOrderedDevices: true }) })
-    );
+  it('sets the variables in the order the specification lists them', () => {
+    const environment = { LLAMA_LOG: 'debug', CUDA_VISIBLE_DEVICES: 'GPU-cccc,GPU-aaaa' };
 
-    expect(body.Env).toEqual(['LLAMA_LOG=debug', 'CUDA_VISIBLE_DEVICES=GPU-cccc,GPU-aaaa,GPU-bbbb']);
+    expect(containerCreateBody(input({ specification: specification({ environment }) })).Env).toEqual([
+      'LLAMA_LOG=debug',
+      'CUDA_VISIBLE_DEVICES=GPU-cccc,GPU-aaaa',
+    ]);
   });
 
-  it('leaves the device order to CUDA for a backend that does not ask, which may read the variable as ordinals', () => {
-    expect(containerCreateBody(input()).Env).toEqual(['LLAMA_LOG=debug']);
-  });
+  it('makes no device request where the specification grants no card', () => {
+    const body = containerCreateBody(input({ specification: specification({ devices: [] }) }));
 
-  it('orders nothing where the instance holds no device', () => {
-    const body = containerCreateBody(
-      input({ specification: specification({ devices: [] }), container: container({ pinOrderedDevices: true }) })
-    );
-
-    expect(body.Env).toEqual(['LLAMA_LOG=debug']);
-  });
-
-  it('presents devices in the environment for a backend that reads them there', () => {
-    const body = containerCreateBody(
-      input({ container: container({ devicePresentation: DevicePresentation.ENVIRONMENT }) })
-    );
-
-    expect(body.Env).toContain(`NVIDIA_VISIBLE_DEVICES=${TEST_DEVICE_KEY}`);
     expect(body.HostConfig?.DeviceRequests).toBeUndefined();
   });
 
@@ -116,8 +94,8 @@ describe('containerCreateBody', () => {
     expect(labels[SUPERVISION_LABEL]).toBe('agent');
   });
 
-  it("sizes shared memory to what the backend declares, over Docker's default", () => {
-    const body = containerCreateBody(input({ container: container({ sharedMemoryBytes: 2048 }) }));
+  it("sizes shared memory to what the specification gives, over Docker's default", () => {
+    const body = containerCreateBody(input({ specification: specification({ sharedMemoryBytes: 2048 }) }));
 
     expect(body.HostConfig?.ShmSize).toBe(2048);
   });

@@ -27,6 +27,7 @@ import { LlamaCppRowSplit1793713187976 } from './1793713187976-LlamaCppRowSplit'
 import { RestartOnOlderSettings1794249911178 } from './1794249911178-RestartOnOlderSettings';
 import { DropMeasuredVram1794253759897 } from './1794253759897-DropMeasuredVram';
 import { DownloadModelDirectory1794336628254 } from './1794336628254-DownloadModelDirectory';
+import { ApiKeyType1797647367028 } from './1797647367028-ApiKeyType';
 import { TestData9000000000000 } from './test/9000000000000-TestData';
 
 export const migrations = [
@@ -59,5 +60,6 @@ export const migrations = [
   RestartOnOlderSettings1794249911178,
   DropMeasuredVram1794253759897,
   DownloadModelDirectory1794336628254,
+  ApiKeyType1797647367028,
 ];
 export const testMigrations = [TestData9000000000000];

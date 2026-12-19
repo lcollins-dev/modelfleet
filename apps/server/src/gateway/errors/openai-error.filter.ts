@@ -1,7 +1,7 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import { Response } from 'express';
 
-import { BackendError, BackendErrorType, backendError, errorTypeForStatus } from '@libs/backends/openai';
+import { OpenAiError, OpenAiErrorType, openAiError, errorTypeForStatus } from '@libs/backends/openai';
 
 import { OpenAiHttpException } from './openai-http.exception';
 
@@ -50,25 +50,25 @@ export class OpenAiErrorFilter implements ExceptionFilter {
     return this.isExposedHttpError(exception) ? exception.status : HttpStatus.INTERNAL_SERVER_ERROR;
   }
 
-  private getBody(exception: unknown, status: number): BackendError {
+  private getBody(exception: unknown, status: number): OpenAiError {
     if (this.isExposedHttpError(exception)) {
-      return backendError(BackendErrorType.INVALID_REQUEST, exception.message);
+      return openAiError(OpenAiErrorType.INVALID_REQUEST, exception.message);
     }
 
     if (exception instanceof HttpException) {
       const thrown: unknown = exception.getResponse();
-      const parsed = BackendError.safeParse(thrown);
+      const parsed = OpenAiError.safeParse(thrown);
 
       if (parsed.success) {
         return parsed.data;
       }
 
       if (status < HttpStatus.INTERNAL_SERVER_ERROR) {
-        return backendError(errorTypeForStatus(status), this.getMessage(thrown, exception.message));
+        return openAiError(errorTypeForStatus(status), this.getMessage(thrown, exception.message));
       }
     }
 
-    return backendError(BackendErrorType.SERVER, INTERNAL_MESSAGE);
+    return openAiError(OpenAiErrorType.SERVER, INTERNAL_MESSAGE);
   }
 
   /** `HttpException` holds its body as a string, a `{ message }`, or a `{ message }` carrying an array. */

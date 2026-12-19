@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, InternalServerErrorException, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Observable, Subject } from 'rxjs';
-import { Brackets, In, MoreThan, Repository } from 'typeorm';
+import { Brackets, In, MoreThan, Repository, SelectQueryBuilder } from 'typeorm';
 import { runOnTransactionCommit, Transactional } from 'typeorm-transactional';
 import { z } from 'zod';
 
@@ -18,14 +18,15 @@ import {
   EffectiveConfigurationService,
   IEffectiveConfiguration,
 } from '../configuration/effective-configuration.service';
-import { EventService } from '../event/event.service';
+import { EventService, IEventActor } from '../event/event.service';
 import { ModelReferenceService } from '../model/model-reference.service';
 import { ModelService } from '../model/model.service';
 import { PresetService } from '../preset/preset.service';
 
 import { IModelUsage, IModelUsageSource, ModelUsageRegistry } from '../model/model-usage.registry';
-import { formatProblem, servableProblem, stagesProblem } from '../model/servable';
+import { deploymentProblem } from '../model/servable';
 import { IPresetReference, IPresetReferenceSource, PresetReferenceRegistry } from '../preset/preset-reference.registry';
+import { fieldRefusal, toValidationErrors } from '@/common/validation-errors';
 
 const DEPLOYMENT_MISSING_MESSAGE = 'This deployment does not exist';
 const DEPLOYMENT_NAME_TAKEN_MESSAGE = 'A deployment with this name already exists';
@@ -55,6 +56,7 @@ export interface ILaunchFailureCount {
 
 export interface IDeploymentCriteria {
   search?: string;
+  presetId?: number;
 }
 
 interface IResolvedPreset {
@@ -93,7 +95,7 @@ interface IDeploymentFields {
   name: string;
   description: string | null;
   activationPolicy: ActivationPolicy;
-  modelId: number;
+  model: Model;
   presetId: number | null;
   preset: IResolvedPreset;
   stored: IStoredConfiguration;
@@ -161,8 +163,19 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
 
   /** Runs within the transaction that updates the preset. */
   async onPresetConfigurationChanged(presetId: number): Promise<void> {
-    const deployments = await this.deploymentRepository.find({ where: { presetId }, relations: { preset: true } });
+    await this.refreshRevisions(
+      await this.deploymentRepository.find({ where: { presetId }, relations: { preset: true, model: true } })
+    );
+  }
 
+  /** Runs within the transaction that changes the model's tasks. */
+  async onModelTasksChanged(modelId: number): Promise<void> {
+    await this.refreshRevisions(
+      await this.deploymentRepository.find({ where: { modelId }, relations: { preset: true, model: true } })
+    );
+  }
+
+  private async refreshRevisions(deployments: Deployment[]): Promise<void> {
     for (const deployment of deployments) {
       const revision = this.revisionOf(deployment);
 
@@ -175,32 +188,30 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
   }
 
   @Transactional()
-  async create(definition: IDeploymentDefinition, actorId: number): Promise<Deployment> {
+  async create(definition: IDeploymentDefinition, actor: IEventActor): Promise<Deployment> {
     const name = definition.name.trim();
     const presetId = definition.presetId;
     const preset = await this.resolvePreset(presetId, definition.backend);
     const description = definition.description.trim();
 
     const model = await this.modelService.findWithThrow(definition.modelId);
-    this.checkIsServable(model);
-    this.checkFormatIsLoaded(model, preset.backend);
-    this.checkStagesAreKnown(model, preset.backend);
     await this.checkNameIsFree(name);
 
     const stored = this.configurationService.derive(definition.document, preset.backend);
+    this.configurationService.checkPlaced(stored.configuration);
+    const effective = this.effectiveOf(preset.backend, preset.configuration, stored.configuration);
+    this.configurationService.checkPlacementRuns(effective, preset.backend);
     await this.modelReferenceService.checkIntroduced(
       { backend: preset.backend, configuration: preset.configuration },
-      {
-        backend: preset.backend,
-        configuration: this.effectiveOf(preset.backend, preset.configuration, stored.configuration),
-      }
+      { backend: preset.backend, configuration: effective }
     );
+    await this.checkServable(model, preset.backend, effective);
 
     const deployment = this.assemble({
       name,
       description: description.length > 0 ? description : null,
       activationPolicy: definition.activationPolicy,
-      modelId: model.id,
+      model,
       presetId,
       preset,
       stored,
@@ -208,8 +219,7 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
     await this.deploymentRepository.insert(deployment);
 
     await this.eventService.recordEvent(EventType.DEPLOYMENT_CREATED, EventSeverity.INFO, {
-      actorType: EventPartyType.USER,
-      actorId: `${actorId}`,
+      ...actor,
       subjectType: EventPartyType.DEPLOYMENT,
       subjectId: `${deployment.id}`,
       message: `Created deployment **${name}** serving model **${model.label}**`,
@@ -231,7 +241,7 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
       name: '',
       description: null,
       activationPolicy: draft.activationPolicy,
-      modelId: model.id,
+      model,
       presetId: draft.presetId,
       preset,
       stored: this.configurationService.derive(draft.document, preset.backend),
@@ -250,15 +260,7 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
       .leftJoinAndSelect('deployment.model', 'model')
       .leftJoinAndSelect('deployment.preset', 'preset');
 
-    if (criteria.search !== undefined) {
-      queryBuilder.andWhere(
-        new Brackets(where => {
-          where
-            .where('LOWER(deployment.name) LIKE LOWER(:search)', { search: `%${criteria.search}%` })
-            .orWhere('LOWER(deployment.description) LIKE LOWER(:search)', { search: `%${criteria.search}%` });
-        })
-      );
-    }
+    this.whereMatching(queryBuilder, criteria);
 
     // Paging over a join distinguishes rows with SELECT DISTINCT, which Postgres only orders by a selected expression.
     return queryBuilder
@@ -271,11 +273,15 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
   }
 
   /** Ordered by name, each deployment carrying its model and its preset. */
-  findAll(): Promise<Deployment[]> {
-    return this.deploymentRepository
+  findAll(criteria: IDeploymentCriteria = {}): Promise<Deployment[]> {
+    const queryBuilder = this.deploymentRepository
       .createQueryBuilder('deployment')
       .leftJoinAndSelect('deployment.model', 'model')
-      .leftJoinAndSelect('deployment.preset', 'preset')
+      .leftJoinAndSelect('deployment.preset', 'preset');
+
+    this.whereMatching(queryBuilder, criteria);
+
+    return queryBuilder
       .addSelect('LOWER(deployment.name)', 'deployment_name_lower')
       .orderBy('deployment_name_lower', 'ASC')
       .addOrderBy('deployment.id', 'ASC')
@@ -321,6 +327,25 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
     return backend;
   }
 
+  async problemOf(model: Model, backend: BackendId, configuration: ConfigurationDocument): Promise<string | null> {
+    const projectors = await this.modelReferenceService.projectorModalities(backend, configuration);
+
+    return deploymentProblem(model, backend, { projectors, configuration });
+  }
+
+  /** Needs the model and preset relations loaded. */
+  problemOfSaved(deployment: Deployment): Promise<string | null> {
+    const model = deployment.model;
+
+    if (model === undefined) {
+      this.logger.error({ deploymentId: deployment.id }, 'problemOfSaved(): A deployment was read without its model');
+
+      throw new InternalServerErrorException();
+    }
+
+    return this.problemOf(model, this.getBackend(deployment), this.resolveConfiguration(deployment).configuration);
+  }
+
   /** Needs the preset relation loaded where the deployment names one. */
   resolveConfiguration(deployment: Deployment): IEffectiveConfiguration {
     return this.effectiveConfigurationService.resolve(
@@ -329,6 +354,10 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
       deployment.preset?.configuration ?? {},
       deployment.configuration
     );
+  }
+
+  isPlaced(deployment: Deployment): boolean {
+    return this.configurationService.isPlaced(deployment.configuration);
   }
 
   /** Writes nothing, so a swap is confirmed before `update` carries it out. */
@@ -350,7 +379,10 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
     const changedKeys = this.effectiveConfigurationService.changedKeys(preset.configuration, derived.configuration);
 
     const deployments = await this.deploymentRepository.find({ select: ['id', 'configuration'], where: { presetId } });
-    const inherits = (deployment: Deployment, key: string): boolean => !Object.hasOwn(deployment.configuration, key);
+    const declaration = declarationFor(preset.backend);
+    const change = { before: preset.configuration, after: derived.configuration };
+    const inherits = (deployment: Deployment, key: string): boolean =>
+      this.effectiveConfigurationService.inheritsChange(declaration, key, change, deployment.configuration);
 
     return {
       deployments: deployments.length,
@@ -461,14 +493,14 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
    * A disabled deployment is stopped by the deployment supervisor and cannot be started by hand. Announces the change
    * once it is committed.
    */
-  async setEnabled(deploymentId: number, enabled: boolean, actorId: number): Promise<void> {
-    await this.writeEnabled(deploymentId, enabled, actorId);
+  async setEnabled(deploymentId: number, enabled: boolean, actor: IEventActor): Promise<void> {
+    await this.writeEnabled(deploymentId, enabled, actor);
 
     this.changed.next(deploymentId);
   }
 
   @Transactional()
-  private async writeEnabled(deploymentId: number, enabled: boolean, actorId: number): Promise<void> {
+  private async writeEnabled(deploymentId: number, enabled: boolean, actor: IEventActor): Promise<void> {
     const deployment = await this.findWithThrow(deploymentId);
 
     await this.deploymentRepository.update({ id: deployment.id }, { enabled });
@@ -477,8 +509,7 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
       enabled ? EventType.DEPLOYMENT_ENABLED : EventType.DEPLOYMENT_DISABLED,
       EventSeverity.INFO,
       {
-        actorType: EventPartyType.USER,
-        actorId: `${actorId}`,
+        ...actor,
         subjectType: EventPartyType.DEPLOYMENT,
         subjectId: `${deployment.id}`,
         message: `${enabled ? 'Enabled' : 'Disabled'} deployment **${deployment.name}**`,
@@ -488,8 +519,8 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
   }
 
   /** Drops the document keys the new backend has no field for, and announces the change once it is committed. */
-  async update(deploymentId: number, definition: IDeploymentDefinition, actorId: number): Promise<void> {
-    await this.writeUpdate(deploymentId, definition, actorId);
+  async update(deploymentId: number, definition: IDeploymentDefinition, actor: IEventActor): Promise<void> {
+    await this.writeUpdate(deploymentId, definition, actor);
 
     // An edit is the operator's answer to a failing start, so it starts the next one without waiting out the backoff.
     await this.clearLaunchFailures(deploymentId);
@@ -498,7 +529,11 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
   }
 
   @Transactional()
-  private async writeUpdate(deploymentId: number, definition: IDeploymentDefinition, actorId: number): Promise<void> {
+  private async writeUpdate(
+    deploymentId: number,
+    definition: IDeploymentDefinition,
+    actor: IEventActor
+  ): Promise<void> {
     const deployment = await this.findWithThrow(deploymentId);
 
     const name = definition.name.trim();
@@ -509,18 +544,6 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
 
     const model = await this.modelService.findWithThrow(definition.modelId);
 
-    if (model.id !== deployment.modelId) {
-      this.checkIsServable(model);
-    }
-
-    // A deployment saved before these checks stays editable while it keeps its model and backend.
-    const unchanged = model.id === deployment.modelId && preset.backend === this.getBackend(deployment);
-
-    if (!unchanged) {
-      this.checkFormatIsLoaded(model, preset.backend);
-      this.checkStagesAreKnown(model, preset.backend);
-    }
-
     if (renamed) {
       await this.checkNameIsFree(name);
     }
@@ -528,14 +551,16 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
     const dropped = this.orphanedKeys(deployment, definition.document, preset.backend);
     const document = this.configurationService.withoutKeys(definition.document, dropped);
     const stored = this.configurationService.derive(document, preset.backend);
+    this.configurationService.checkPlaced(stored.configuration);
+    const effective = this.effectiveOf(preset.backend, preset.configuration, stored.configuration);
+    this.configurationService.checkPlacementRuns(effective, preset.backend);
 
     await this.modelReferenceService.checkIntroduced(
       { backend: this.getBackend(deployment), configuration: this.resolveConfiguration(deployment).configuration },
-      {
-        backend: preset.backend,
-        configuration: this.effectiveOf(preset.backend, preset.configuration, stored.configuration),
-      }
+      { backend: preset.backend, configuration: effective }
     );
+
+    await this.checkServable(model, preset.backend, effective);
 
     await this.deploymentRepository.update(
       { id: deployment.id },
@@ -547,13 +572,12 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
         activationPolicy: definition.activationPolicy,
         description: description.length > 0 ? description : null,
         ...stored,
-        configurationRevision: this.revisionFor(preset.backend, model.id, preset.configuration, stored.configuration),
+        configurationRevision: this.revisionFor(preset.backend, model, preset.configuration, stored.configuration),
       }
     );
 
     await this.eventService.recordEvent(EventType.DEPLOYMENT_UPDATED, EventSeverity.INFO, {
-      actorType: EventPartyType.USER,
-      actorId: `${actorId}`,
+      ...actor,
       subjectType: EventPartyType.DEPLOYMENT,
       subjectId: `${deployment.id}`,
       message: `Updated deployment **${name}**`,
@@ -562,8 +586,8 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
   }
 
   /** Announces the deletion once it is committed, since a deployment's instances cascade away with it. */
-  async remove(deploymentId: number, actorId: number): Promise<void> {
-    await this.deleteDeployment(deploymentId, actorId);
+  async remove(deploymentId: number, actor: IEventActor): Promise<void> {
+    await this.deleteDeployment(deploymentId, actor);
 
     this.lastStamped.delete(deploymentId);
     this.removed.next(deploymentId);
@@ -584,15 +608,14 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
   }
 
   @Transactional()
-  private async deleteDeployment(deploymentId: number, actorId: number): Promise<void> {
+  private async deleteDeployment(deploymentId: number, actor: IEventActor): Promise<void> {
     const deployment = await this.findWithThrow(deploymentId);
     const modelName = deployment.model?.label ?? '';
 
     await this.deploymentRepository.delete({ id: deployment.id });
 
     await this.eventService.recordEvent(EventType.DEPLOYMENT_DELETED, EventSeverity.INFO, {
-      actorType: EventPartyType.USER,
-      actorId: `${actorId}`,
+      ...actor,
       subjectType: EventPartyType.DEPLOYMENT,
       subjectId: `${deployment.id}`,
       message: `Deleted deployment **${deployment.name}**`,
@@ -621,11 +644,11 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
   /** Starts on the revision it is built at, since nothing has run it yet. */
   private assemble(fields: IDeploymentFields): Deployment {
     const { preset, stored } = fields;
-    const revision = this.revisionFor(preset.backend, fields.modelId, preset.configuration, stored.configuration);
+    const revision = this.revisionFor(preset.backend, fields.model, preset.configuration, stored.configuration);
 
     return new Deployment({
       name: fields.name,
-      modelId: fields.modelId,
+      modelId: fields.model.id,
       presetId: fields.presetId,
       backend: fields.presetId === null ? preset.backend : null,
       activationPolicy: fields.activationPolicy,
@@ -635,18 +658,27 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
     });
   }
 
-  /** Needs the preset relation loaded where the deployment names one. */
+  /** Needs the model relation loaded, and the preset relation where the deployment names one. */
   private revisionOf(deployment: Deployment): string {
+    const model = deployment.model;
+
+    if (model === undefined) {
+      this.logger.error({ deploymentId: deployment.id }, 'revisionOf(): A deployment was read without its model');
+
+      throw new InternalServerErrorException();
+    }
+
     return this.configurationRevisionService.revisionOf({
       backend: this.getBackend(deployment),
-      modelId: deployment.modelId,
+      modelId: model.id,
+      tasks: model.tasks,
       configuration: this.resolveConfiguration(deployment).configuration,
     });
   }
 
   private revisionFor(
     backend: BackendId,
-    modelId: number,
+    model: Model,
     presetConfiguration: ConfigurationDocument,
     overrides: ConfigurationDocument
   ): string {
@@ -657,7 +689,12 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
       overrides
     );
 
-    return this.configurationRevisionService.revisionOf({ backend, modelId, configuration: effective.configuration });
+    return this.configurationRevisionService.revisionOf({
+      backend,
+      modelId: model.id,
+      tasks: model.tasks,
+      configuration: effective.configuration,
+    });
   }
 
   private orphanedKeys(deployment: Deployment, document: string, backend: BackendId): string[] {
@@ -666,6 +703,22 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
       declarationFor(backend),
       this.configurationService.parseDocument(document)
     );
+  }
+
+  private whereMatching(queryBuilder: SelectQueryBuilder<Deployment>, criteria: IDeploymentCriteria): void {
+    if (criteria.search !== undefined) {
+      queryBuilder.andWhere(
+        new Brackets(where => {
+          where
+            .where('LOWER(deployment.name) LIKE LOWER(:search)', { search: `%${criteria.search}%` })
+            .orWhere('LOWER(deployment.description) LIKE LOWER(:search)', { search: `%${criteria.search}%` });
+        })
+      );
+    }
+
+    if (criteria.presetId !== undefined) {
+      queryBuilder.andWhere('deployment.presetId = :presetId', { presetId: criteria.presetId });
+    }
   }
 
   /** A row whose backend will not resolve can name nothing, so one does not fail an unrelated delete. */
@@ -696,24 +749,8 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
       .configuration;
   }
 
-  private checkIsServable(model: Model): void {
-    const problem = servableProblem(model);
-
-    if (problem !== null) {
-      throw new BadRequestException(problem);
-    }
-  }
-
-  private checkFormatIsLoaded(model: Model, backend: BackendId): void {
-    const problem = formatProblem(model, backend);
-
-    if (problem !== null) {
-      throw new BadRequestException(problem);
-    }
-  }
-
-  private checkStagesAreKnown(model: Model, backend: BackendId): void {
-    const problem = stagesProblem(model, backend);
+  private async checkServable(model: Model, backend: BackendId, configuration: ConfigurationDocument): Promise<void> {
+    const problem = await this.problemOf(model, backend, configuration);
 
     if (problem !== null) {
       throw new BadRequestException(problem);
@@ -727,7 +764,7 @@ export class DeploymentService implements OnModuleInit, IModelUsageSource, IPres
       .getExists();
 
     if (taken) {
-      throw new BadRequestException(DEPLOYMENT_NAME_TAKEN_MESSAGE);
+      throw fieldRefusal(toValidationErrors([{ path: ['name'], message: DEPLOYMENT_NAME_TAKEN_MESSAGE }]));
     }
   }
 

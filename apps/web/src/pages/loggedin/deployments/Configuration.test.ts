@@ -71,6 +71,7 @@ const deployment = (extra: Partial<DeploymentDto> = {}): DeploymentDto => ({
   backend: BackendId.LLAMA_CPP,
   activationPolicy: ActivationPolicy.ALWAYS,
   enabled: true,
+  placed: true,
   createdDate: new Date(),
   description: null,
   schemaVersion: 1,

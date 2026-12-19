@@ -1,5 +1,8 @@
 import { Controller, Get } from '@nestjs/common';
 
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
+
+import { GatewayEntryPointService } from '../../gateway-entry-point.service';
 import { DeploymentService } from '@/core/deployment/deployment.service';
 
 import { GATEWAY_ROUTE_PREFIX } from '../../gateway-routes';
@@ -7,6 +10,7 @@ import { MODEL_LIST_OBJECT, MODEL_OBJECT, ModelList } from './model-list';
 
 const MODEL_OWNER = 'modelfleet';
 
+@EntryPoint(GatewayEntryPointService)
 @Controller(`${GATEWAY_ROUTE_PREFIX}/models`)
 export class ModelController {
   constructor(private readonly deploymentService: DeploymentService) {}

@@ -35,7 +35,7 @@ describe('MfEffectiveConfiguration', () => {
     expect(rows[0].get('.rounded-full').classes()).toContain('bg-primary-soft');
   });
 
-  it('reads a placement by the names of the nodes it pins, or as automatic', () => {
+  it('reads a placement by the names of the nodes it pins', () => {
     const wrapper = mount(Effective, {
       props: {
         configuration: configuration([

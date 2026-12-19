@@ -13,15 +13,21 @@ Real headers test the parser against files whose contents disagree with their me
 
 1. Download enough of the published file to include the tensor info block:
    `curl -L -r 0-8388607 -o <name>.gguf https://huggingface.co/<repo>/resolve/main/<name>.gguf`.
-2. Remove every array value and update the header's key-value count. Arrays are not needed by the parser and the
-   tokenizer vocabulary accounts for most of the original header.
+2. Remove every array value and update the header's key-value count. The tokenizer vocabulary accounts for most of
+   the original header. A trimmed header states no vocabulary size or per-layer list.
 3. Keep scalar values and the tensor info block unchanged, then stop at the end of the block.
 
 The result is a valid GGUF header carrying no tensor data, around 24 KB.
 
 ## Projectors
 
-| File                                      | From                                                                                  | What it pins                                                        |
-| ----------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `mmproj-Qwen3-ASR-0.6B-Q8_0.header.gguf`  | [ggml-org/Qwen3-ASR-0.6B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF)   | `clip.has_audio_encoder` alone, and `general.license` `apache-2.0`  |
-| `mmproj-Qwen2.5-Omni-3B-Q8_0.header.gguf` | [ggml-org/Qwen2.5-Omni-3B-GGUF](https://huggingface.co/ggml-org/Qwen2.5-Omni-3B-GGUF) | Both encoder flags, and a licence of `other` with its name and link |
+| File                                                | From                                                                                                      | What it pins                                                        |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `mmproj-Qwen3-ASR-0.6B-Q8_0.header.gguf`            | [ggml-org/Qwen3-ASR-0.6B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF)                       | `clip.has_audio_encoder` alone, and `general.license` `apache-2.0`  |
+| `mmproj-Qwen2.5-Omni-3B-Q8_0.header.gguf`           | [ggml-org/Qwen2.5-Omni-3B-GGUF](https://huggingface.co/ggml-org/Qwen2.5-Omni-3B-GGUF)                     | Both encoder flags, and a licence of `other` with its name and link |
+| `mmproj-tinyLFM3-Omni-for-testing-Q2_K.header.gguf` | [ggml-org/tinyLFM3-Omni-for-testing-gguf](https://huggingface.co/ggml-org/tinyLFM3-Omni-for-testing-gguf) | Both encoder flags and `clip.has_gen_audio_encoder`                 |
+
+## Speech models
+
+`tinyLFM3-Omni-for-testing-Q2_K.header.gguf` comes from the same repository. It carries a `tokenizer.chat_template.tts`
+beside its `tokenizer.chat_template`.

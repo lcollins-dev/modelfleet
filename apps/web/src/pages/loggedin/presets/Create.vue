@@ -6,8 +6,7 @@
       v-model:name="form.name"
       v-model:description="form.description"
       v-model:backend="form.backend"
-      v-model:replicas="form.replicas"
-      v-model:values="form.values"
+      v-model:document="form.document"
       @submit="doCreatePreset"
     >
       <template #footer>
@@ -25,11 +24,8 @@
 import { reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
-import { BackendId, declarationFor } from '@libs/backends';
+import { BackendId } from '@libs/backends';
 import type { CreatePresetRequestDto } from '@libs/dto';
-
-import { ConfigurationFormValues, writeFieldValues } from '@/utils/configuration/fields';
-import { DocumentEdits, applyToDocument } from '@/utils/yaml';
 
 import { useLogService } from '@/services/LogService';
 import { usePresetAdminService } from '@/services/api/admin/PresetAdminService';
@@ -52,8 +48,7 @@ interface ICreatePresetForm {
   name: string;
   description: string;
   backend: BackendId | null;
-  replicas: number | null;
-  values: ConfigurationFormValues;
+  document: string;
 }
 
 const logService = useLogService();
@@ -69,20 +64,10 @@ const form = reactive<ICreatePresetForm>({
   name: '',
   description: '',
   backend: BackendId.LLAMA_CPP,
-  replicas: null,
-  values: {},
+  document: '',
 });
 
 const saving = ref(false);
-
-const buildDocument = (backend: BackendId): string => {
-  const edits: DocumentEdits = {
-    replicas: form.replicas ?? undefined,
-    ...writeFieldValues(declarationFor(backend).fields, form.values),
-  };
-
-  return applyToDocument('', edits);
-};
 
 const doCreatePreset = () => {
   if (form.backend === null) {
@@ -93,7 +78,7 @@ const doCreatePreset = () => {
     name: form.name,
     description: form.description,
     backend: form.backend,
-    document: buildDocument(form.backend),
+    document: form.document,
   };
 
   saving.value = true;

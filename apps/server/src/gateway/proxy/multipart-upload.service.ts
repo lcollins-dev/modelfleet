@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import busboy from 'busboy';
 import { Request, RequestHandler, Response, raw } from 'express';
 
-import { BackendErrorType, backendError } from '@libs/backends/openai';
+import { OpenAiErrorType, openAiError } from '@libs/backends/openai';
 
 import { ConfigService } from '@/config/config.service';
 
@@ -64,7 +64,7 @@ export class MultipartUploadService {
     if (repeated !== undefined) {
       throw new OpenAiHttpException(
         HttpStatus.BAD_REQUEST,
-        backendError(BackendErrorType.INVALID_REQUEST, `The form sends the '${repeated}' field more than once.`, {
+        openAiError(OpenAiErrorType.INVALID_REQUEST, `The form sends the '${repeated}' field more than once.`, {
           param: repeated,
         })
       );
@@ -149,7 +149,7 @@ export class MultipartUploadService {
   private missing(field: string): OpenAiHttpException {
     return new OpenAiHttpException(
       HttpStatus.BAD_REQUEST,
-      backendError(BackendErrorType.INVALID_REQUEST, `The form is missing the '${field}' field.`, { param: field })
+      openAiError(OpenAiErrorType.INVALID_REQUEST, `The form is missing the '${field}' field.`, { param: field })
     );
   }
 
@@ -158,6 +158,6 @@ export class MultipartUploadService {
   }
 
   private invalid(status: HttpStatus, message: string): OpenAiHttpException {
-    return new OpenAiHttpException(status, backendError(BackendErrorType.INVALID_REQUEST, message));
+    return new OpenAiHttpException(status, openAiError(OpenAiErrorType.INVALID_REQUEST, message));
   }
 }

@@ -32,11 +32,16 @@ import { dbQuery } from '../../utils/db';
 
 const DEPLOYMENT_ROUTE = '/api/v1/admin/deployment';
 
+// No test here starts an instance, so the node the placement names need not exist.
+const PLACEMENT = 'placement:\n  nodeIds:\n    - 1\n';
+
 const PRESET_DOCUMENT = 'image: ghcr.io/ggml-org/llama.cpp:server\nthreads: 16\n';
+
+const STANDALONE_DOCUMENT = `${PRESET_DOCUMENT}${PLACEMENT}`;
 
 const OVERRIDE_DOCUMENT = `# This box has fewer cores
 threads: 8
-`;
+${PLACEMENT}`;
 
 interface IDeploymentRow {
   schemaVersion: number;
@@ -115,7 +120,7 @@ describe('Deployment admin routes (integration)', () => {
       );
 
       expect(rows[0].document).toBe(OVERRIDE_DOCUMENT);
-      expect(rows[0].configuration).toEqual({ threads: 8 });
+      expect(rows[0].configuration).toEqual({ threads: 8, placement: { nodeIds: [1] } });
       expect(rows[0].schemaVersion).toBe(1);
       expect(rows[0].backend).toBeNull();
       expect(rows[0].presetId).toBe(presetId);
@@ -144,7 +149,11 @@ describe('Deployment admin routes (integration)', () => {
     });
 
     it('holds its whole configuration where it names no preset', async () => {
-      const deploymentId = await create({ presetId: null, backend: BackendId.LLAMA_CPP, document: PRESET_DOCUMENT });
+      const deploymentId = await create({
+        presetId: null,
+        backend: BackendId.LLAMA_CPP,
+        document: STANDALONE_DOCUMENT,
+      });
 
       const rows = await dbQuery<IDeploymentRow>(
         app,
@@ -154,6 +163,20 @@ describe('Deployment admin routes (integration)', () => {
 
       expect(rows[0].backend).toBe(BackendId.LLAMA_CPP);
       expect(rows[0].presetId).toBeNull();
+    });
+
+    it('refuses a deployment that does not place itself, naming the placement field', async () => {
+      const response = await createDeployment(app, adminToken, {
+        name: uniqueName(),
+        modelId: await insertModel(),
+        presetId,
+        activationPolicy: ActivationPolicy.ALWAYS,
+        document: 'threads: 8\n',
+      }).expect(400);
+
+      expect(response.body.message).toEqual([
+        { path: 'placement', name: 'Placement', message: "Choose a node's CPU or one or more of its GPUs." },
+      ]);
     });
 
     it('refuses a name another deployment already holds, whatever its case', async () => {
@@ -168,7 +191,9 @@ describe('Deployment admin routes (integration)', () => {
         document: '',
       }).expect(400);
 
-      expect(response.body.message).toContain('already exists');
+      expect(response.body.message).toEqual([
+        { path: 'name', name: 'Name', message: 'A deployment with this name already exists' },
+      ]);
     });
 
     it('refuses a deployment naming a model that does not exist', async () => {
@@ -203,7 +228,7 @@ describe('Deployment admin routes (integration)', () => {
         modelId: await insertModel(),
         presetId,
         activationPolicy: ActivationPolicy.ALWAYS,
-        document: `threads: 8\nmmproj: ${fingerprint}\n`,
+        document: `threads: 8\nmmproj: ${fingerprint}\n${PLACEMENT}`,
       }).expect(400);
     });
 
@@ -212,7 +237,7 @@ describe('Deployment admin routes (integration)', () => {
 
       await insertModel(ModelType.PROJECTOR, fingerprint);
 
-      const deploymentId = await create({ document: `threads: 8\nmmproj: ${fingerprint}\n` });
+      const deploymentId = await create({ document: `threads: 8\nmmproj: ${fingerprint}\n${PLACEMENT}` });
       const [row] = await dbQuery<IDeploymentRow>(app, 'SELECT "configuration" FROM "deployment" WHERE "id" = $1', [
         deploymentId,
       ]);
@@ -244,14 +269,14 @@ describe('Deployment admin routes (integration)', () => {
         backend: null,
         activationPolicy: ActivationPolicy.ON_DEMAND,
         description: '',
-        document: 'threads: 4\n',
+        document: `threads: 4\n${PLACEMENT}`,
       }).expect(200);
 
       const response = await getDeployment(app, adminToken, deploymentId).expect(200);
 
       expect(response.body.name).toBe(name);
       expect(response.body.activationPolicy).toBe(ActivationPolicy.ON_DEMAND);
-      expect(response.body.overrides).toEqual({ threads: 4 });
+      expect(response.body.overrides).toEqual({ threads: 4, placement: { nodeIds: [1] } });
     });
 
     it('lets a deployment keep the name it already holds', async () => {
@@ -265,7 +290,7 @@ describe('Deployment admin routes (integration)', () => {
         backend: null,
         activationPolicy: ActivationPolicy.ALWAYS,
         description: '',
-        document: '',
+        document: PLACEMENT,
       }).expect(200);
     });
   });
@@ -282,21 +307,17 @@ describe('Deployment admin routes (integration)', () => {
       expect(configuration.configuration).toEqual({
         image: 'ghcr.io/ggml-org/llama.cpp:server',
         threads: 8,
+        placement: { nodeIds: [1] },
       });
-      expect(configuration.entries).toEqual([
+      expect(configuration.entries.filter(entry => entry.source !== ConfigurationSource.DECLARATION)).toEqual([
+        { key: 'placement', value: { nodeIds: [1] }, source: ConfigurationSource.DEPLOYMENT, modelled: true },
         {
           key: 'image',
           value: 'ghcr.io/ggml-org/llama.cpp:server',
           source: ConfigurationSource.PRESET,
           modelled: true,
         },
-        { key: 'contextSize', value: 4096, source: ConfigurationSource.DECLARATION, modelled: true },
-        { key: 'ubatchSize', value: 512, source: ConfigurationSource.DECLARATION, modelled: true },
-        { key: 'parallel', value: 1, source: ConfigurationSource.DECLARATION, modelled: true },
-        { key: 'cacheTypeK', value: 'f16', source: ConfigurationSource.DECLARATION, modelled: true },
-        { key: 'cacheTypeV', value: 'f16', source: ConfigurationSource.DECLARATION, modelled: true },
         { key: 'threads', value: 8, source: ConfigurationSource.DEPLOYMENT, presetValue: 16, modelled: true },
-        { key: 'jinja', value: true, source: ConfigurationSource.DECLARATION, modelled: true },
       ]);
     });
 
@@ -311,7 +332,7 @@ describe('Deployment admin routes (integration)', () => {
 
       const deploymentId = await create({
         presetId: listPresetId,
-        document: 'extraFlags:\n  - --mlock\n',
+        document: `extraFlags:\n  - --mlock\n${PLACEMENT}`,
       });
 
       const response = await getDeploymentConfiguration(app, adminToken, deploymentId).expect(200);
@@ -320,7 +341,11 @@ describe('Deployment admin routes (integration)', () => {
     });
 
     it('attributes every value to a deployment naming no preset', async () => {
-      const deploymentId = await create({ presetId: null, backend: BackendId.LLAMA_CPP, document: PRESET_DOCUMENT });
+      const deploymentId = await create({
+        presetId: null,
+        backend: BackendId.LLAMA_CPP,
+        document: STANDALONE_DOCUMENT,
+      });
 
       const response = await getDeploymentConfiguration(app, adminToken, deploymentId).expect(200);
       const configuration: DeploymentConfigurationDto = response.body;
@@ -366,7 +391,7 @@ describe('Deployment admin routes (integration)', () => {
       const response = await getDeployment(app, adminToken, deploymentId).expect(200);
 
       expect(response.body.presetId).toBe(otherPresetId);
-      expect(response.body.overrides).toEqual({ threads: 8 });
+      expect(response.body.overrides).toEqual({ threads: 8, placement: { nodeIds: [1] } });
     });
 
     it('refuses a swap naming a backend beside a preset', async () => {
@@ -405,7 +430,7 @@ describe('Deployment admin routes (integration)', () => {
       const projectorId = await insertModel(ModelType.PROJECTOR, fingerprint);
       const name = uniqueName();
 
-      await create({ name, document: `threads: 8\nmmproj: ${fingerprint}\n` });
+      await create({ name, document: `threads: 8\nmmproj: ${fingerprint}\n${PLACEMENT}` });
 
       const response = await deleteModel(app, adminToken, projectorId).expect(400);
 
@@ -415,7 +440,7 @@ describe('Deployment admin routes (integration)', () => {
     it('releases the projector once the deployment naming it is gone', async () => {
       const fingerprint = uniqueFingerprint();
       const projectorId = await insertModel(ModelType.PROJECTOR, fingerprint);
-      const deploymentId = await create({ document: `threads: 8\nmmproj: ${fingerprint}\n` });
+      const deploymentId = await create({ document: `threads: 8\nmmproj: ${fingerprint}\n${PLACEMENT}` });
 
       await deleteDeployment(app, adminToken, deploymentId).expect(200);
       await deleteModel(app, adminToken, projectorId).expect(200);
@@ -423,7 +448,7 @@ describe('Deployment admin routes (integration)', () => {
   });
 
   describe('list', () => {
-    it('finds a deployment by name, counting every match', async () => {
+    it('finds a deployment by name, counting every match, and reads it placed', async () => {
       const name = uniqueName();
       const deploymentId = await create({ name });
 
@@ -431,6 +456,7 @@ describe('Deployment admin routes (integration)', () => {
 
       expect(response.body.deploymentList).toHaveLength(1);
       expect(response.body.deploymentList[0].id).toBe(deploymentId);
+      expect(response.body.deploymentList[0].placed).toBe(true);
       expect(response.body.total).toBe(1);
     });
 
@@ -440,7 +466,7 @@ describe('Deployment admin routes (integration)', () => {
 
       await dbQuery(
         app,
-        `UPDATE "model" SET "detectedTasks" = '{speech}', "licence" = '{"id":"cc-by-nc-4.0","name":null,"link":null}' WHERE "id" = $1`,
+        `UPDATE "model" SET "detectedTasks" = '{chat}', "licence" = '{"id":"cc-by-nc-4.0","name":null,"link":null}' WHERE "id" = $1`,
         [modelId]
       );
 

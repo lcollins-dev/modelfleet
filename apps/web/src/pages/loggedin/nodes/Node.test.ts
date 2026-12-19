@@ -626,6 +626,42 @@ describe('Node page', () => {
     expect(useToastStore().toasts.at(-1)?.title).toBe('Model scan started');
   });
 
+  it('reports no scan started when the server refuses a rescan', async () => {
+    scanNodeModels.mockRejectedValue(new Error('This node is offline'));
+
+    const { wrapper } = await mountNode();
+    const toastsBefore = useToastStore().toasts.length;
+
+    await buttonNamed(wrapper, 'Rescan').trigger('click');
+    await flushPromises();
+
+    expect(scanNodeModels).toHaveBeenCalledWith(3);
+    expect(
+      useToastStore()
+        .toasts.slice(toastsBefore)
+        .map(toast => toast.title)
+    ).not.toContain('Model scan started');
+  });
+
+  it.each([
+    { state: NodeState.REGISTERED, enabled: true, reason: 'The agent on this node has not connected yet' },
+    { state: NodeState.OFFLINE, enabled: true, reason: 'This node is offline' },
+    { state: NodeState.DISABLED, enabled: false, reason: 'This node is disabled' },
+  ])('holds back a rescan on a $state node, saying why on hover', async ({ state, enabled, reason }) => {
+    getNode.mockResolvedValue(node({ state, enabled }));
+
+    const { wrapper } = await mountNode();
+    const rescan = buttonNamed(wrapper, 'Rescan');
+
+    expect(rescan.attributes('disabled')).toBeDefined();
+    expect(rescan.element.parentElement?.getAttribute('title')).toBe(reason);
+
+    await rescan.trigger('click');
+    await flushPromises();
+
+    expect(scanNodeModels).not.toHaveBeenCalled();
+  });
+
   it('disables the node once confirmed', async () => {
     const { wrapper } = await mountNode();
     const dialogStore = useDialogStore();

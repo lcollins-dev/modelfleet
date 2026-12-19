@@ -40,4 +40,8 @@ export const TENSOR_TYPES = new Map<number, ITensorType>([
   [34, { name: 'TQ1_0', blockSize: 256, blockBytes: 54 }],
   [35, { name: 'TQ2_0', blockSize: 256, blockBytes: 66 }],
   [39, { name: 'MXFP4', blockSize: 32, blockBytes: 17 }],
+  [40, { name: 'NVFP4', blockSize: 64, blockBytes: 36 }],
+  [41, { name: 'Q1_0', blockSize: 128, blockBytes: 18 }],
+  [42, { name: 'Q2_0', blockSize: 64, blockBytes: 18 }],
+  [43, { name: 'F8_E4M3', blockSize: 1, blockBytes: 1 }],
 ]);

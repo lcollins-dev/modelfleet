@@ -3,7 +3,7 @@ import { Response } from 'express';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { StreamDialect } from '@libs/backends';
-import { BackendError } from '@libs/backends/openai';
+import { OpenAiError } from '@libs/backends/openai';
 
 import { ApiKey } from '@/core/api-key/entities/api-key.entity';
 import { Deployment } from '@/core/deployment/entities/deployment.entity';
@@ -17,7 +17,7 @@ import { OpenAiHttpException } from '../../errors/openai-http.exception';
 
 const CHAT_REQUEST = { model: 'chat-8b', messages: [{ role: 'user', content: 'hi' }] };
 
-const bodyOf = (error: unknown): BackendError => (error as OpenAiHttpException).getResponse() as BackendError;
+const bodyOf = (error: unknown): OpenAiError => (error as OpenAiHttpException).getResponse() as OpenAiError;
 
 const statusOf = (error: unknown): number => (error as OpenAiHttpException).getStatus();
 

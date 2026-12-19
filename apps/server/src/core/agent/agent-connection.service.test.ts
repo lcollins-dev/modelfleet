@@ -50,4 +50,11 @@ describe('AgentConnectionService', () => {
     expect(send).toHaveBeenCalledOnce();
     expect(other).toHaveBeenCalledOnce();
   });
+
+  it('counts a node connected only while it holds a session', () => {
+    agentSessionService.get.mockImplementation((nodeId: number) => (nodeId === NODE_ID ? { send } : undefined));
+
+    expect(agentConnectionService.isConnected(NODE_ID)).toBe(true);
+    expect(agentConnectionService.isConnected(OTHER_NODE_ID)).toBe(false);
+  });
 });

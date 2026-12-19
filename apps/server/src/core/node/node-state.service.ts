@@ -71,6 +71,18 @@ export class NodeStateService {
     return this.observed.get(nodeId) ?? null;
   }
 
+  /** Read back from the node's live report, since the instance row records what it was told rather than a clock. */
+  getStartedDate(nodeId: number, instanceKey: string): Date | null {
+    const observed = this.getObserved(nodeId);
+    const report = observed?.instances.find(reported => reported.instanceKey === instanceKey);
+
+    if (observed === null || report === undefined || report.uptimeMs === null) {
+      return null;
+    }
+
+    return new Date(observed.reportedDate.getTime() - report.uptimeMs);
+  }
+
   clearObserved(nodeId: number): void {
     this.observed.delete(nodeId);
   }

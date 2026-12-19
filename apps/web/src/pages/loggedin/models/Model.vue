@@ -305,7 +305,7 @@ const whatItDoes = (shown: ModelDto): IMetadataEntry[] => {
 
   const modalities = shown.modalities ?? [];
 
-  return [{ label: 'Encoders', value: modalities.length > 0 ? formatModalities(modalities) : 'not reported' }];
+  return [{ label: 'Modalities', value: modalities.length > 0 ? formatModalities(modalities) : 'not reported' }];
 };
 
 const licenceEntry = (shown: ModelDto): IMetadataEntry => {

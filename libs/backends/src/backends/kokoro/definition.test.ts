@@ -1,28 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { GIB, ImageVariant, imageVariantOf, readinessPasses } from '../../definition';
-import { backendFor, renderContainer, resolveBackend } from '../../runtime';
-import { buildContainerInput, buildEstimatedModel } from '../../test/container.factory';
+import { BackendId } from '../../backend-id';
+import { ENVIRONMENT_FIELD, validateConfiguration } from '../../configuration';
+import { GIB, readinessPasses } from '../../definition';
+import { backendFor, renderContainer } from '../../runtime';
+import { buildBackendInput } from '../../test/backend-input.factory';
+import { buildEstimatedModel } from '../../test/container.factory';
 import { kokoroDefinition } from './definition';
 
 const GPU = 'GPU-11111111-2222-3333-4444-555555555555';
 
-const input = buildContainerInput({
-  servedModel: 'kokoro-voice',
-  weights: { hostPath: '/srv/models/Kokoro-82M', containerPath: '/models/v1_0' },
-  configuration: {},
-  image: kokoroDefinition.images[ImageVariant.CUDA],
-});
+const input = buildBackendInput(BackendId.KOKORO);
 
 describe('kokoroDefinition', () => {
-  it('resolves against an empty hook registry, since it names no hook', () => {
-    expect(() => resolveBackend(kokoroDefinition, new Map())).not.toThrow();
-  });
-
-  it('renders the same container from a fixed input', () => {
-    expect(renderContainer(kokoroDefinition, input)).toMatchSnapshot();
-  });
-
   it('keeps automatic unloading off, so the ledger figure holds while idle', () => {
     expect(renderContainer(kokoroDefinition, input).environment.MODEL_AUTO_UNLOAD_TIMEOUT_SECONDS).toBe('0');
   });
@@ -35,11 +25,76 @@ describe('kokoroDefinition', () => {
     expect(kokoroDefinition.weightsName).toBe('v1_0');
   });
 
-  it('names a CPU image for a CPU-only placement and a CUDA image wherever a card is pinned', () => {
-    const images = kokoroDefinition.images;
+  it('writes each set field into its variable', () => {
+    const environment = renderContainer(kokoroDefinition, {
+      ...input,
+      configuration: {
+        defaultVoice: 'bm_george',
+        defaultLanguage: 'b',
+        volumeMultiplier: 1.5,
+        textNormalization: true,
+        logLevel: 'WARNING',
+      },
+    }).environment;
 
-    expect(images[imageVariantOf({ cpu: true, gpus: [] })]).toBe('ghcr.io/remsky/kokoro-fastapi-cpu:v0.9.2');
-    expect(images[imageVariantOf({ cpu: false, gpus: [GPU] })]).toBe('ghcr.io/remsky/kokoro-fastapi-gpu:v0.9.2');
+    expect(environment).toMatchObject({
+      DEFAULT_VOICE: 'bm_george',
+      DEFAULT_VOICE_CODE: 'b',
+      DEFAULT_VOLUME_MULTIPLIER: '1.5',
+      ADVANCED_TEXT_NORMALIZATION: 'true',
+      API_LOG_LEVEL: 'WARNING',
+    });
+  });
+
+  it('writes text normalisation turned off as false, since the server defaults it on', () => {
+    const environment = renderContainer(kokoroDefinition, {
+      ...input,
+      configuration: { textNormalization: false },
+    }).environment;
+
+    expect(environment.ADVANCED_TEXT_NORMALIZATION).toBe('false');
+  });
+
+  it('writes no variable for a field left unset with no default', () => {
+    const environment = renderContainer(kokoroDefinition, input).environment;
+
+    expect(Object.keys(environment).sort()).toEqual([
+      'API_LOG_LEVEL',
+      'DOWNLOAD_MODEL',
+      'MODEL_AUTO_UNLOAD_TIMEOUT_SECONDS',
+      'MODEL_DIR',
+      'PORT',
+    ]);
+  });
+
+  it.each(['API_KEYS', 'HOST', 'VOICES_DIR', 'MODEL_DIR', 'DEFAULT_VOICE'])(
+    'refuses %s in the environment field, since it would break an instance or is set another way',
+    name => {
+      const issues = validateConfiguration(kokoroDefinition.declaration, {
+        [ENVIRONMENT_FIELD]: { [name]: 'x' },
+      }).issues;
+
+      expect(issues.map(issue => issue.message)).toEqual([
+        `environment.${name} is reserved by Modelfleet for this backend`,
+      ]);
+    }
+  );
+
+  it.each(['ENABLE_SSML', 'WEB_CONCURRENCY', 'ALLOW_DEV_UNLOAD'])(
+    'accepts %s, which the definition neither sets nor refuses',
+    name => {
+      expect(
+        validateConfiguration(kokoroDefinition.declaration, { [ENVIRONMENT_FIELD]: { [name]: '2' } }).issues
+      ).toEqual([]);
+    }
+  );
+
+  it('logs at INFO unless the document chooses otherwise, since DEBUG logs the text of every request', () => {
+    expect(renderContainer(kokoroDefinition, input).environment.API_LOG_LEVEL).toBe('INFO');
+  });
+
+  it('refuses a language code the pipeline does not know', () => {
+    expect(validateConfiguration(kokoroDefinition.declaration, { defaultLanguage: 'x' }).issues).toHaveLength(1);
   });
 
   it('passes the probe on a healthy answer alone', () => {

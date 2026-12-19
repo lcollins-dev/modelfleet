@@ -1,7 +1,9 @@
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 
-import { UserRoleId } from '@libs/dto';
+import { EventPartyType, UserRoleId } from '@libs/dto';
+
+import { IEventActor } from '@/core/event/event.service';
 
 import { dbQuery } from '../utils/db';
 
@@ -14,6 +16,7 @@ export interface ITestUser {
   id: number;
   email: string;
   name: string;
+  actor: IEventActor;
 }
 
 export interface ICreateTestUserOptions {
@@ -46,5 +49,5 @@ export const createTestUser = async (
     await dbQuery(app, 'INSERT INTO "user_user_role" ("userId", "userRoleId") VALUES ($1, $2)', [id, roleId]);
   }
 
-  return { id, email, name };
+  return { id, email, name, actor: { actorType: EventPartyType.USER, actorId: `${id}` } };
 };

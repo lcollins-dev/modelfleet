@@ -1,26 +1,75 @@
 import { describe, expect, it } from 'vitest';
 
-import { BackendOperation, GIB, ImageVariant, imageVariantOf, readinessPasses } from '../../definition';
-import { backendFor, renderContainer, resolveBackend } from '../../runtime';
-import { buildContainerInput, buildEstimatedModel } from '../../test/container.factory';
+import { BackendId } from '../../backend-id';
+import { validateConfiguration } from '../../configuration';
+import { BackendOperation, GIB, readinessPasses } from '../../definition';
+import { backendFor, renderContainer } from '../../runtime';
+import { buildBackendInput } from '../../test/backend-input.factory';
+import { buildEstimatedModel } from '../../test/container.factory';
 import { whisperCppDefinition } from './definition';
 
 const GPU = 'GPU-11111111-2222-3333-4444-555555555555';
 
-const input = buildContainerInput({
-  servedModel: 'whisper-large',
-  weights: { hostPath: '/srv/models/ggml-large-v3.bin', containerPath: '/models/ggml-large-v3.bin' },
-  configuration: { threads: 8, extraFlags: ['--no-fallback'] },
-  image: whisperCppDefinition.images[ImageVariant.CUDA],
-});
+const input = buildBackendInput(BackendId.WHISPER_CPP);
 
 describe('whisperCppDefinition', () => {
-  it('resolves against an empty hook registry, since it names no hook', () => {
-    expect(() => resolveBackend(whisperCppDefinition, new Map())).not.toThrow();
+  it('refuses more beams or candidates than the eight decoders whisper.cpp runs, and an empty language or prompt', () => {
+    const issues = (configuration: Record<string, unknown>): string[] =>
+      validateConfiguration(whisperCppDefinition.declaration, configuration).issues.map(
+        issue => `${issue.field}: ${issue.reason}`
+      );
+
+    expect(issues({ beamSize: 9, bestOf: 9, language: '', prompt: '', maxLen: 0, threads: 0 })).toEqual([
+      'language: belowMinimum',
+      'beamSize: aboveMaximum',
+      'bestOf: aboveMaximum',
+      'prompt: belowMinimum',
+      'maxLen: belowMinimum',
+      'threads: belowMinimum',
+    ]);
+    expect(issues({ beamSize: 8, bestOf: 8 })).toEqual([]);
   });
 
-  it('renders the same container from a fixed input', () => {
-    expect(renderContainer(whisperCppDefinition, input)).toMatchSnapshot();
+  it("refuses another model, a prefix on every route, and a field's short alias", () => {
+    const result = validateConfiguration(whisperCppDefinition.declaration, {
+      extraFlags: [
+        '-m /models/ggml-tiny.bin',
+        '--request-path /api',
+        '-bs 4',
+        '-nfa',
+        '-vm /models/silero.bin',
+        '-vt 0.6',
+        '--no-fallback',
+      ],
+    });
+
+    expect(result.issues.map(issue => issue.message)).toEqual([
+      'extraFlags[0] sets -m, which Modelfleet passes itself',
+      'extraFlags[1] sets --request-path, which breaks how Modelfleet runs this backend',
+      'extraFlags[2] sets -bs, which the Beam size setting passes',
+      'extraFlags[3] sets -nfa, which the Flash attention setting passes',
+      'extraFlags[4] sets -vm, which Modelfleet passes itself',
+      'extraFlags[5] sets -vt, which the Speech threshold setting passes',
+    ]);
+  });
+
+  it('always passes the bundled voice activity model, and --vad only with detection on', () => {
+    const command = (configuration: Record<string, unknown>): readonly string[] =>
+      renderContainer(whisperCppDefinition, { ...input, configuration }).command;
+
+    const on = command({ vad: true, vadThreshold: 0.6, vadMinSilenceDurationMs: 300 });
+
+    expect(on).toEqual(
+      expect.arrayContaining(['--vad', '--vad-threshold', '0.6', '--vad-min-silence-duration-ms', '300'])
+    );
+
+    for (const off of [command({ vad: false, vadThreshold: 0.6 }), command({})]) {
+      expect(off).not.toContain('--vad');
+    }
+
+    for (const rendered of [on, command({ vad: false }), command({})]) {
+      expect(rendered[rendered.indexOf('--vad-model') + 1]).toBe('/app/models/for-tests-silero-v6.2.0-ggml.bin');
+    }
   });
 
   it('runs the server itself, so the arguments never pass through a shell', () => {
@@ -37,13 +86,6 @@ describe('whisperCppDefinition', () => {
     expect(command[command.indexOf('--inference-path') + 1]).toBe(
       whisperCppDefinition.operations[BackendOperation.TRANSCRIPTION]?.path
     );
-  });
-
-  it('names a CPU image for a CPU-only placement and a CUDA image wherever a card is pinned', () => {
-    const images = whisperCppDefinition.images;
-
-    expect(images[imageVariantOf({ cpu: true, gpus: [] })]).toMatch(/whisper\.cpp:main-[0-9a-f]{40}$/);
-    expect(images[imageVariantOf({ cpu: false, gpus: [GPU] })]).toMatch(/whisper\.cpp:main-cuda-[0-9a-f]{40}$/);
   });
 
   it('passes the probe once the model is loaded, and not while it loads', () => {

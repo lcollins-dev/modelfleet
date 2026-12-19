@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { BackendId, GIB } from '@libs/backends';
 import { ActivationPolicy, ExpectedUsageSource, PlacementPreviewResponseDto, UserRoleId } from '@libs/dto';
 
+import { IEventActor } from '@/core/event/event.service';
 import { InstanceService } from '@/core/instance/instance.service';
 
 import { getDeploymentInstances, previewPlacement } from '../../clients/instance.client';
@@ -23,7 +24,7 @@ interface ISavedDeployment {
 
 describe('Placement preview (integration)', () => {
   let app: NestExpressApplication;
-  let adminId: number;
+  let adminActor: IEventActor;
   let adminToken: string;
   let userToken: string;
 
@@ -55,7 +56,7 @@ describe('Placement preview (integration)', () => {
     app = await bootstrapApp();
 
     const admin = await createTestUser(app, { roleIds: [UserRoleId.SYSTEM_ADMIN] });
-    adminId = admin.id;
+    adminActor = admin.actor;
     adminToken = await login(app, admin.email);
 
     const user = await createTestUser(app);
@@ -116,7 +117,7 @@ describe('Placement preview (integration)', () => {
     const deployment = await saved();
 
     await reportCard(app, deployment.nodeId, DEVICE_KEY);
-    await app.get(InstanceService).start(deployment.deploymentId, adminId);
+    await app.get(InstanceService).start(deployment.deploymentId, adminActor);
 
     const [node] = (await preview({ ...draftOf(deployment), deploymentId: deployment.deploymentId })).placement.nodes;
 

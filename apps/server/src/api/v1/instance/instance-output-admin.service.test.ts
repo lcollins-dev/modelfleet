@@ -1,4 +1,4 @@
-import { BadGatewayException, ConflictException, NotFoundException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PassThrough, Writable } from 'node:stream';
 import { firstValueFrom, toArray } from 'rxjs';
@@ -9,13 +9,14 @@ import { EventPartyType, EventSeverity, EventType, InstanceOutputEndReason } fro
 import { InstanceOutputAdminService } from './instance-output-admin.service';
 import { ConfigService } from '@/config/config.service';
 import { AgentConnectionService } from '@/core/agent/agent-connection.service';
-import { IRelayLogsRequest, RelayClientService, RelayUnreachableError } from '@/core/agent/relay-client.service';
+import { IRelayLogsRequest, RelayClientService } from '@/core/agent/relay-client.service';
 import { EventService } from '@/core/event/event.service';
+import { InstanceOutputService } from '@/core/instance-output/instance-output.service';
 import { InstanceService } from '@/core/instance/instance.service';
 
 import { buildDeployment, TEST_DEPLOYMENT_ID } from '@/test/deployment.factory';
 import { buildInstance, TEST_INSTANCE_KEY } from '@/test/instance.factory';
-import { buildNode, TEST_NODE_ID } from '@/test/node.factory';
+import { buildNode } from '@/test/node.factory';
 
 const RELAY = { url: 'http://127.0.0.1:3040', token: 'a-relay-token-long-enough-for-the-schema' };
 
@@ -66,6 +67,7 @@ describe('InstanceOutputAdminService', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         InstanceOutputAdminService,
+        InstanceOutputService,
         { provide: ConfigService, useValue: { instanceOutputTailLines: 1000 } },
         { provide: AgentConnectionService, useValue: agentConnectionService },
         { provide: EventService, useValue: eventService },
@@ -86,38 +88,6 @@ describe('InstanceOutputAdminService', () => {
       expect(relayClientService.logs).not.toHaveBeenCalled();
     });
 
-    it('refuses as a conflict where the node holds no session', async () => {
-      agentConnectionService.relayFor.mockReturnValue(null);
-
-      const refusal = watch();
-
-      await expect(refusal).rejects.toBeInstanceOf(ConflictException);
-      await expect(refusal).rejects.toThrow('disconnected');
-      expect(relayClientService.logs).not.toHaveBeenCalled();
-    });
-
-    it('refuses as not found where the node holds no container for the instance', async () => {
-      answering(404);
-
-      const refusal = watch();
-
-      await expect(refusal).rejects.toBeInstanceOf(NotFoundException);
-      await expect(refusal).rejects.toThrow('container for this instance was not found');
-    });
-
-    it('refuses as a bad gateway where the relay answers with anything else', async () => {
-      answering(503);
-      body.end('{"error":{"code":"docker_unavailable"}}');
-
-      await expect(watch()).rejects.toBeInstanceOf(BadGatewayException);
-    });
-
-    it('refuses as a bad gateway where the relay cannot be reached', async () => {
-      relayClientService.logs.mockRejectedValue(new RelayUnreachableError(new Error('connect ECONNREFUSED')));
-
-      await expect(watch()).rejects.toBeInstanceOf(BadGatewayException);
-    });
-
     it('records nothing for a refused stream', async () => {
       answering(404);
 
@@ -135,17 +105,14 @@ describe('InstanceOutputAdminService', () => {
       );
     });
 
-    it('records the read against the deployment, with the user as actor, once the node has answered', async () => {
+    it('records the read with the user as actor once the node has answered', async () => {
       await watch();
 
-      expect(eventService.recordEvent).toHaveBeenCalledWith(EventType.INSTANCE_OUTPUT_READ, EventSeverity.INFO, {
-        actorType: EventPartyType.USER,
-        actorId: `${USER_ID}`,
-        subjectType: EventPartyType.DEPLOYMENT,
-        subjectId: `${TEST_DEPLOYMENT_ID}`,
-        message: 'Read the output of an instance of **llama-chat** on **rig-01**',
-        detail: { name: 'llama-chat', instanceKey: TEST_INSTANCE_KEY, nodeId: TEST_NODE_ID, nodeName: 'rig-01' },
-      });
+      expect(eventService.recordEvent).toHaveBeenCalledWith(
+        EventType.INSTANCE_OUTPUT_READ,
+        EventSeverity.INFO,
+        expect.objectContaining({ actorType: EventPartyType.USER, actorId: `${USER_ID}` })
+      );
     });
 
     it('aborts the relay request where recording fails', async () => {

@@ -45,13 +45,26 @@ export const ArchitectureStages = z.strictObject({
   shares: z.array(z.number().positive().max(1)).min(1).max(MAX_STAGES),
 });
 
+const snakeCaseKey = z.string().regex(/^[a-z][a-z0-9_]*$/, { error: 'must be a snake_case key' });
+
+/**
+ * A declared boolean field written into every stage's entry where it is on, since the engine refuses one flag that
+ * would reach several stages. Off writes nothing, so a stage whose config needs the setting on keeps it.
+ */
+export const StageField = z.strictObject({
+  field: text,
+  key: snakeCaseKey,
+});
+
 export const StageSharesLaunch = z.strictObject({
   kind: z.literal(VramLaunchKind.STAGE_SHARES),
 
-  /** Written straight after `argv`, and left out where the document states no size. */
+  /** Written straight after `argv`, and left out where the document states no size and switches no stage field on. */
   flag: z.string().regex(/^-/, { error: 'must be a flag' }),
 
-  shareKey: z.string().regex(/^[a-z][a-z0-9_]*$/, { error: 'must be a snake_case key' }),
+  shareKey: snakeCaseKey,
+
+  stageFields: z.array(StageField).optional(),
 
   /** An architecture the table lacks cannot launch. */
   architectures: z
@@ -72,6 +85,8 @@ export const VramDefinition = z.strictObject({
 export type VramEstimateDefinition = z.infer<typeof VramEstimateDefinition>;
 
 export type ArchitectureStages = z.infer<typeof ArchitectureStages>;
+
+export type StageField = z.infer<typeof StageField>;
 
 export type StageSharesLaunch = z.infer<typeof StageSharesLaunch>;
 

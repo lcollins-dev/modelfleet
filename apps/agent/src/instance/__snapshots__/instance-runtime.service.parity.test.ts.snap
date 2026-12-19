@@ -1,0 +1,770 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the container the agent creates for kokoro > on one GPU with the image the server named 1`] = `
+{
+  "Cmd": [],
+  "Entrypoint": [
+    "/app/entrypoint.sh",
+  ],
+  "Env": [
+    "API_LOG_LEVEL=INFO",
+    "MODEL_DIR=/models",
+    "DOWNLOAD_MODEL=false",
+    "MODEL_AUTO_UNLOAD_TIMEOUT_SECONDS=0",
+    "PORT=8880",
+  ],
+  "ExposedPorts": {
+    "8880/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/huggingface/hexgrad/Kokoro-82M:/models/v1_0:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": [
+      {
+        "Capabilities": [
+          [
+            "gpu",
+          ],
+        ],
+        "DeviceIDs": [
+          "GPU-11111111-2222-3333-4444-555555555555",
+        ],
+        "Driver": "nvidia",
+      },
+    ],
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 67108864,
+  },
+  "Image": "ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0",
+  "Labels": {
+    "modelfleet.backend": "kokoro",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8880",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200],"body":{"path":"status","equals":"healthy"}}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 10,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for kokoro > on the CPU alone, with the backend's own image where the server named none 1`] = `
+{
+  "Cmd": [],
+  "Entrypoint": [
+    "/app/entrypoint.sh",
+  ],
+  "Env": [
+    "API_LOG_LEVEL=INFO",
+    "MODEL_DIR=/models",
+    "DOWNLOAD_MODEL=false",
+    "MODEL_AUTO_UNLOAD_TIMEOUT_SECONDS=0",
+    "PORT=8880",
+  ],
+  "ExposedPorts": {
+    "8880/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/huggingface/hexgrad/Kokoro-82M:/models/v1_0:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": undefined,
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 67108864,
+  },
+  "Image": "ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0",
+  "Labels": {
+    "modelfleet.backend": "kokoro",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8880",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200],"body":{"path":"status","equals":"healthy"}}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 10,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for llama.cpp > from an upper-case split set with a linked shard, a projector and a draft model 1`] = `
+{
+  "Cmd": [
+    "--model",
+    "/models/Qwen-Q4_K_M-00001-of-00003.gguf",
+    "--alias",
+    "chat-8b",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8080",
+    "--no-webui",
+    "--offline",
+    "--ctx-size",
+    "8192",
+    "--parallel",
+    "1",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "f16",
+    "--cache-type-v",
+    "f16",
+    "--mmproj",
+    "/models/mmproj/mmproj-F16.gguf",
+    "--spec-draft-model",
+    "/models/draftModel/model.gguf",
+    "--jinja",
+  ],
+  "Env": [
+    "CUDA_VISIBLE_DEVICES=GPU-11111111-2222-3333-4444-555555555555",
+  ],
+  "ExposedPorts": {
+    "8080/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/Qwen/Qwen-Q4_K_M-00001-OF-00003.GGUF:/models/Qwen-Q4_K_M-00001-of-00003.gguf:ro",
+      "/srv/models/blobs/sha256-2222:/models/Qwen-Q4_K_M-00002-of-00003.gguf:ro",
+      "/srv/models/Qwen/Qwen-Q4_K_M-00003-OF-00003.GGUF:/models/Qwen-Q4_K_M-00003-of-00003.gguf:ro",
+      "/srv/models/gemma-3-4b/mmproj-F16.gguf:/models/mmproj/mmproj-F16.gguf:ro",
+      "/srv/models/llama-3-1b/model.gguf:/models/draftModel/model.gguf:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": [
+      {
+        "Capabilities": [
+          [
+            "gpu",
+          ],
+        ],
+        "DeviceIDs": [
+          "GPU-11111111-2222-3333-4444-555555555555",
+        ],
+        "Driver": "nvidia",
+      },
+    ],
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 1073741824,
+  },
+  "Image": "ghcr.io/ggml-org/llama.cpp:server-cuda",
+  "Labels": {
+    "modelfleet.backend": "llama.cpp",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8080",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200],"body":{"path":"status","equals":"ok"}}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 30,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for llama.cpp > on one GPU with the image the server named 1`] = `
+{
+  "Cmd": [
+    "--model",
+    "/models/model.gguf",
+    "--alias",
+    "chat-8b",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8080",
+    "--no-webui",
+    "--offline",
+    "--ctx-size",
+    "8192",
+    "--parallel",
+    "1",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "f16",
+    "--cache-type-v",
+    "f16",
+    "--jinja",
+  ],
+  "Env": [
+    "CUDA_VISIBLE_DEVICES=GPU-11111111-2222-3333-4444-555555555555",
+  ],
+  "ExposedPorts": {
+    "8080/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/llama-3-8b/model.gguf:/models/model.gguf:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": [
+      {
+        "Capabilities": [
+          [
+            "gpu",
+          ],
+        ],
+        "DeviceIDs": [
+          "GPU-11111111-2222-3333-4444-555555555555",
+        ],
+        "Driver": "nvidia",
+      },
+    ],
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 1073741824,
+  },
+  "Image": "ghcr.io/ggml-org/llama.cpp:server-cuda",
+  "Labels": {
+    "modelfleet.backend": "llama.cpp",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8080",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200],"body":{"path":"status","equals":"ok"}}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 30,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for llama.cpp > on the CPU alone, with the backend's own image where the server named none 1`] = `
+{
+  "Cmd": [
+    "--model",
+    "/models/model.gguf",
+    "--alias",
+    "chat-8b",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8080",
+    "--no-webui",
+    "--offline",
+    "--ctx-size",
+    "8192",
+    "--parallel",
+    "1",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "f16",
+    "--cache-type-v",
+    "f16",
+    "--jinja",
+  ],
+  "Env": [],
+  "ExposedPorts": {
+    "8080/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/llama-3-8b/model.gguf:/models/model.gguf:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": undefined,
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 1073741824,
+  },
+  "Image": "ghcr.io/ggml-org/llama.cpp:server-v1.2.0",
+  "Labels": {
+    "modelfleet.backend": "llama.cpp",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8080",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200],"body":{"path":"status","equals":"ok"}}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 30,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for llama.cpp > on two GPUs, in the order they were pinned 1`] = `
+{
+  "Cmd": [
+    "--model",
+    "/models/model.gguf",
+    "--alias",
+    "chat-8b",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8080",
+    "--no-webui",
+    "--offline",
+    "--ctx-size",
+    "8192",
+    "--parallel",
+    "1",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "f16",
+    "--cache-type-v",
+    "f16",
+    "--jinja",
+  ],
+  "Env": [
+    "CUDA_VISIBLE_DEVICES=GPU-99999999-8888-7777-6666-555555555555,GPU-11111111-2222-3333-4444-555555555555",
+  ],
+  "ExposedPorts": {
+    "8080/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/llama-3-8b/model.gguf:/models/model.gguf:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": [
+      {
+        "Capabilities": [
+          [
+            "gpu",
+          ],
+        ],
+        "DeviceIDs": [
+          "GPU-99999999-8888-7777-6666-555555555555",
+          "GPU-11111111-2222-3333-4444-555555555555",
+        ],
+        "Driver": "nvidia",
+      },
+    ],
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 1073741824,
+  },
+  "Image": "ghcr.io/ggml-org/llama.cpp:server-cuda",
+  "Labels": {
+    "modelfleet.backend": "llama.cpp",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8080",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200],"body":{"path":"status","equals":"ok"}}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 30,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for vllm > on one GPU with the image the server named 1`] = `
+{
+  "Cmd": [
+    "/models/Qwen3-8B",
+    "--served-model-name",
+    "chat-8b",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8000",
+    "--tensor-parallel-size",
+    "1",
+    "--runner",
+    "generate",
+    "--gpu-memory-utilization",
+    "0.92",
+  ],
+  "Env": [
+    "HF_HUB_OFFLINE=1",
+    "VLLM_NO_USAGE_STATS=1",
+    "DO_NOT_TRACK=1",
+    "VLLM_MAX_AUDIO_CLIP_FILESIZE_MB=50",
+    "VLLM_ENGINE_READY_TIMEOUT_S=600",
+  ],
+  "ExposedPorts": {
+    "8000/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/huggingface/Qwen/Qwen3-8B:/models/Qwen3-8B:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": [
+      {
+        "Capabilities": [
+          [
+            "gpu",
+          ],
+        ],
+        "DeviceIDs": [
+          "GPU-11111111-2222-3333-4444-555555555555",
+        ],
+        "Driver": "nvidia",
+      },
+    ],
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 1073741824,
+  },
+  "Image": "vllm/vllm-openai:v0.35.0",
+  "Labels": {
+    "modelfleet.backend": "vllm",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8000",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200]}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 30,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for vllm > on two GPUs, in the order they were pinned 1`] = `
+{
+  "Cmd": [
+    "/models/Qwen3-8B",
+    "--served-model-name",
+    "chat-8b",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8000",
+    "--tensor-parallel-size",
+    "2",
+    "--runner",
+    "generate",
+    "--gpu-memory-utilization",
+    "0.92",
+  ],
+  "Env": [
+    "HF_HUB_OFFLINE=1",
+    "VLLM_NO_USAGE_STATS=1",
+    "DO_NOT_TRACK=1",
+    "VLLM_MAX_AUDIO_CLIP_FILESIZE_MB=50",
+    "VLLM_ENGINE_READY_TIMEOUT_S=600",
+  ],
+  "ExposedPorts": {
+    "8000/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/huggingface/Qwen/Qwen3-8B:/models/Qwen3-8B:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": [
+      {
+        "Capabilities": [
+          [
+            "gpu",
+          ],
+        ],
+        "DeviceIDs": [
+          "GPU-99999999-8888-7777-6666-555555555555",
+          "GPU-11111111-2222-3333-4444-555555555555",
+        ],
+        "Driver": "nvidia",
+      },
+    ],
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 1073741824,
+  },
+  "Image": "vllm/vllm-openai:v0.35.0",
+  "Labels": {
+    "modelfleet.backend": "vllm",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8000",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200]}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 30,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for vllm-omni > on one GPU with the image the server named 1`] = `
+{
+  "Cmd": [
+    "/models/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+    "--omni",
+    "--served-model-name",
+    "chat-8b",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8000",
+    "--init-timeout",
+    "900",
+    "--stage-overrides",
+    "{"0":{"gpu_memory_utilization":0.25},"1":{"gpu_memory_utilization":0.25}}",
+  ],
+  "Entrypoint": [
+    "vllm",
+    "serve",
+  ],
+  "Env": [
+    "HF_HUB_OFFLINE=1",
+    "VLLM_NO_USAGE_STATS=1",
+    "DO_NOT_TRACK=1",
+    "VLLM_MAX_AUDIO_CLIP_FILESIZE_MB=50",
+  ],
+  "ExposedPorts": {
+    "8000/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/huggingface/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice:/models/Qwen3-TTS-12Hz-0.6B-CustomVoice:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": [
+      {
+        "Capabilities": [
+          [
+            "gpu",
+          ],
+        ],
+        "DeviceIDs": [
+          "GPU-11111111-2222-3333-4444-555555555555",
+        ],
+        "Driver": "nvidia",
+      },
+    ],
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 1073741824,
+  },
+  "Image": "vllm/vllm-omni:v0.34.0",
+  "Labels": {
+    "modelfleet.backend": "vllm-omni",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8000",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200]}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "900000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 30,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for whisper.cpp > on one GPU with the image the server named 1`] = `
+{
+  "Cmd": [
+    "--model",
+    "/models/ggml-large-v3.bin",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8080",
+    "--inference-path",
+    "/v1/audio/transcriptions",
+    "--convert",
+    "--tmp-dir",
+    "/tmp",
+    "--vad-model",
+    "/app/models/for-tests-silero-v6.2.0-ggml.bin",
+    "--language",
+    "auto",
+  ],
+  "Entrypoint": [
+    "whisper-server",
+  ],
+  "Env": [],
+  "ExposedPorts": {
+    "8080/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/whisper/ggml-large-v3.bin:/models/ggml-large-v3.bin:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": [
+      {
+        "Capabilities": [
+          [
+            "gpu",
+          ],
+        ],
+        "DeviceIDs": [
+          "GPU-11111111-2222-3333-4444-555555555555",
+        ],
+        "Driver": "nvidia",
+      },
+    ],
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 67108864,
+  },
+  "Image": "ghcr.io/ggml-org/whisper.cpp:main-cuda",
+  "Labels": {
+    "modelfleet.backend": "whisper.cpp",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8080",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200],"body":{"path":"status","equals":"ok"}}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 10,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;
+
+exports[`the container the agent creates for whisper.cpp > on the CPU alone, with the backend's own image where the server named none 1`] = `
+{
+  "Cmd": [
+    "--model",
+    "/models/ggml-large-v3.bin",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8080",
+    "--inference-path",
+    "/v1/audio/transcriptions",
+    "--convert",
+    "--tmp-dir",
+    "/tmp",
+    "--vad-model",
+    "/app/models/for-tests-silero-v6.2.0-ggml.bin",
+    "--language",
+    "auto",
+  ],
+  "Entrypoint": [
+    "whisper-server",
+  ],
+  "Env": [],
+  "ExposedPorts": {
+    "8080/tcp": {},
+  },
+  "HostConfig": {
+    "AutoRemove": false,
+    "Binds": [
+      "/srv/models/whisper/ggml-large-v3.bin:/models/ggml-large-v3.bin:ro",
+    ],
+    "CapDrop": [
+      "NET_RAW",
+    ],
+    "DeviceRequests": undefined,
+    "NetworkMode": "modelfleet-instances",
+    "RestartPolicy": {
+      "Name": "no",
+    },
+    "ShmSize": 67108864,
+  },
+  "Image": "ghcr.io/ggml-org/whisper.cpp:main-96ec4d9823e9d0211944172da35f9f29134af990",
+  "Labels": {
+    "modelfleet.backend": "whisper.cpp",
+    "modelfleet.instance": "01999999-1111-7111-8111-111111111111",
+    "modelfleet.port": "8080",
+    "modelfleet.probe": "{"method":"GET","path":"/health","passStatuses":[200],"body":{"path":"status","equals":"ok"}}",
+    "modelfleet.revision": "1",
+    "modelfleet.start-timeout-ms": "600000",
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {
+      "modelfleet-instances": {},
+    },
+  },
+  "StopTimeout": 10,
+  "name": "modelfleet-01999999-1111-7111-8111-111111111111",
+}
+`;

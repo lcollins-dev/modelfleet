@@ -25,21 +25,12 @@ export const buildContainerInput = (overrides: Partial<IContainerInput> = {}): I
   instanceKey: 'inst_01hq9v',
   servedModel: 'chat-8b',
   model: buildModelMetadata(),
-  weights: {
-    hostPath: '/srv/models/llama-3-8b/model.gguf',
-    containerPath: '/models/llama-3-8b/model.gguf',
-  },
-  shards: [],
-  configuration: {
-    contextSize: 8192,
-    parallel: 4,
-    flashAttn: 'on',
-    extraFlags: ['--mirostat', '2'],
-  },
+  weights: { hostPath: '/srv/models/llama-3-8b/model.gguf' },
+  configuration: {},
   companions: [],
   pins: { cpu: false, gpus: ['GPU-11111111-2222-3333-4444-555555555555'] },
   gpuTotalBytes: new Map([['GPU-11111111-2222-3333-4444-555555555555', 24 * 1024 ** 3]]),
-  image: 'ghcr.io/ggml-org/llama.cpp:server-cuda-b12063',
+  image: null,
 
   ...overrides,
 });

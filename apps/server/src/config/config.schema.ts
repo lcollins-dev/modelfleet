@@ -91,6 +91,14 @@ export const environment = z.object({
   /** Sits above the agent's own launch timeout for a large model, so a slow load fails there rather than here. */
   GATEWAY_LOAD_WAIT_TIMEOUT: duration('15m'),
 
+  // MCP server
+  MCP_RATE_LIMIT_WINDOW_SECS: integer(60, 1),
+  MCP_RATE_LIMIT_MAX_REQUESTS: integer(60, 1),
+  MCP_RATE_LIMIT_MAX_REQUESTS_PER_ADDRESS: integer(600, 1),
+
+  // Counted per key over the MCP rate-limit window, on top of the general per-key limit.
+  MCP_WRITE_MAX_REQUESTS: integer(20, 1),
+
   // User
   USER_TOKEN_SECRET: secret(),
   USER_TOKEN_EXPIRY: duration('24h'),

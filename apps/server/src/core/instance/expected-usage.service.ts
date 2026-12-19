@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { GIB, IInstancePins } from '@libs/backends';
+import { FleetKey, GIB, IInstancePins } from '@libs/backends';
 import {
   backendFor,
   EstimateBasis,
@@ -19,7 +19,7 @@ import { GpuService } from '../gpu/gpu.service';
 import { ModelReferenceService } from '../model/model-reference.service';
 import { InstanceLaunchService } from './instance-launch.service';
 
-import { DECLARED_VRAM_KEY, IDocumentHalves, splitByOwner } from '../configuration/schema/fleet';
+import { IDocumentHalves, splitByOwner } from '../configuration/schema/fleet';
 
 export interface IKnownUsage {
   known: true;
@@ -122,7 +122,7 @@ export class ExpectedUsageService {
   }
 
   private declared(sizing: ISizing): Promise<IKnownUsage | null> {
-    const gib = sizing.halves.fleet[DECLARED_VRAM_KEY];
+    const gib = sizing.halves.fleet[FleetKey.DECLARED_VRAM];
 
     if (typeof gib !== 'number' || gib <= 0) {
       return Promise.resolve(null);
@@ -180,7 +180,14 @@ export class ExpectedUsageService {
     return references.flatMap(reference =>
       reference.model === undefined
         ? []
-        : [{ field: reference.field, sizeBytes: reference.model.sizeBytes, metadata: reference.model.ggufMetadata }]
+        : [
+            {
+              field: reference.field,
+              sizeBytes: reference.model.sizeBytes,
+              metadata: reference.model.ggufMetadata,
+              modalities: reference.model.modalities,
+            },
+          ]
     );
   }
 }

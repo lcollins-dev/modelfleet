@@ -4,20 +4,30 @@ import {
   GgufMetadata,
   MAX_DECISION_TYPE_LENGTH,
   MAX_GGUF_LAYERS,
+  MAX_PROJECTOR_TYPE_LENGTH,
   ModelLicence,
   ModelTask,
   ProjectorModality,
 } from '@libs/agent-protocol';
-import { GGUF_ARCHITECTURE_TASKS, GGUF_CHAT_TEMPLATE_TASKS, GGUF_POOLING_TYPE_TASKS } from '@libs/backends';
 
+import { GGUF_ARCHITECTURE_TASKS, GGUF_POOLING_TYPE_TASKS, GGUF_TEMPLATE_TASKS } from '../task-detection';
 import { GgufCursor, RanOut } from './gguf-cursor';
 import { TENSOR_TYPES } from './gguf-tensor-type';
 import { FIXED_WIDTHS, GgufValueType } from './gguf-value-type';
 
 export const GGUF_MAGIC = 'GGUF';
 
+/** `general.architecture` on a multimodal projector, whatever model the file is named after. */
+export const PROJECTOR_ARCHITECTURE = 'clip';
+
 /** Version 1 wrote lengths and counts as 32-bit rather than 64. */
 const SUPPORTED_VERSIONS: readonly number[] = [2, 3];
+
+const PROJECTOR_TYPE_KEYS: Readonly<Record<ProjectorModality, string>> = {
+  [ProjectorModality.VISION]: 'clip.vision.projector_type',
+  [ProjectorModality.AUDIO]: 'clip.audio.projector_type',
+  [ProjectorModality.SPEECH]: 'clip.gen.audio.projector_type',
+};
 
 /** Every GGUF keeps its norms and biases in F32, thousandths of a percent of the weights and no part of a mix. */
 const MIXED_SHARE = 0.01;
@@ -32,7 +42,7 @@ export interface IGgufHeader {
   /** `general.license`, with its `.name` and `.link` where the file carries them. */
   licence: ModelLicence | null;
 
-  /** What a projector's encoders take in, from `clip.has_vision_encoder` and `clip.has_audio_encoder`. */
+  /** What a projector takes in and generates, from its `clip.has_*_encoder` flags. */
   modalities: ProjectorModality[];
 
   /** Empty where the header says too little. A projector's or adapter's mean nothing. */
@@ -139,7 +149,11 @@ export class GgufHeaderParserService {
     return values;
   }
 
-  /** Decoding a discarded array would refuse the whole file over a value too large to read, such as a 64-bit hash. */
+  /**
+   * An array of strings reads as its length.
+   *
+   * Decoding a discarded array would refuse the whole file over a value too large to read, such as a 64-bit hash.
+   */
   private readValue(cursor: GgufCursor, type: GgufValueType, keepsList = false): HeaderValue | null {
     const fixed = cursor.fixed(type);
 
@@ -170,7 +184,7 @@ export class GgufHeaderParserService {
         cursor.skipString();
       }
 
-      return null;
+      return count;
     }
 
     for (let index = 0; index < count; index += 1) {
@@ -271,6 +285,8 @@ export class GgufHeaderParserService {
         nextnLayerCount: prefixed('nextn_predict_layers'),
         compressRatios: layered('attention.compress_ratios'),
         decisionType: this.decisionTypeOf(values, architecture),
+        projectorTypes: architecture === PROJECTOR_ARCHITECTURE ? this.projectorTypesFrom(values) : null,
+        vocabularySize: this.countAt(values, 'tokenizer.ggml.tokens'),
       },
       tensors,
     };
@@ -308,10 +324,24 @@ export class GgufHeaderParserService {
       modalities.push(ProjectorModality.AUDIO);
     }
 
+    if (values.get('clip.has_gen_audio_encoder') === 1) {
+      modalities.push(ProjectorModality.SPEECH);
+    }
+
     return modalities;
   }
 
-  /** The order `task-detection.ts` in `@libs/backends` sets. */
+  /** The shared key wins over the per-encoder ones, as it does in llama.cpp. */
+  private projectorTypesFrom(values: HeaderValues): string[] {
+    const shared = this.textAt(values, 'clip.projector_type');
+    const stated = this.modalitiesFrom(values).map(
+      modality => shared ?? this.textAt(values, PROJECTOR_TYPE_KEYS[modality])
+    );
+
+    return [...new Set(stated.filter(type => type !== null))].map(type => type.slice(0, MAX_PROJECTOR_TYPE_LENGTH));
+  }
+
+  /** The order `task-detection.ts` sets. */
   private tasksFrom(values: HeaderValues, architecture: string | null): ModelTask[] {
     const poolingType = architecture === null ? null : this.countAt(values, `${architecture}.pooling_type`);
     const pooled = poolingType === null ? undefined : GGUF_POOLING_TYPE_TASKS.get(poolingType);
@@ -326,7 +356,7 @@ export class GgufHeaderParserService {
       return [...architectural];
     }
 
-    return this.textAt(values, 'tokenizer.chat_template') === null ? [] : [...GGUF_CHAT_TEMPLATE_TASKS];
+    return [...GGUF_TEMPLATE_TASKS].flatMap(([key, tasks]) => (this.textAt(values, key) === null ? [] : tasks));
   }
 
   private quantisationFrom(tensors: IGgufTensor[] | null): IQuantisation {

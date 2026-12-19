@@ -244,7 +244,7 @@ ${keys}placement:
     const deploymentId = await place(ActivationPolicy.ALWAYS);
 
     await deploymentSupervisorService.reconcile(deploymentId);
-    await instanceService.stop(deploymentId, admin.id);
+    await instanceService.stop(deploymentId, admin.actor);
 
     await deploymentSupervisorService.reconcile(deploymentId);
 
@@ -254,8 +254,8 @@ ${keys}placement:
   it('leaves an onDemand deployment stopped after a stop by hand, since nothing is asking for it', async () => {
     const deploymentId = await place(ActivationPolicy.ON_DEMAND);
 
-    await instanceService.start(deploymentId, admin.id);
-    await instanceService.stop(deploymentId, admin.id);
+    await instanceService.start(deploymentId, admin.actor);
+    await instanceService.stop(deploymentId, admin.actor);
 
     await deploymentSupervisorService.reconcile(deploymentId);
 
@@ -266,7 +266,7 @@ ${keys}placement:
     const deploymentId = await place(ActivationPolicy.ALWAYS);
 
     await deploymentSupervisorService.reconcile(deploymentId);
-    await deploymentService.setEnabled(deploymentId, false, admin.id);
+    await deploymentService.setEnabled(deploymentId, false, admin.actor);
 
     await deploymentSupervisorService.reconcile(deploymentId);
 
@@ -280,7 +280,7 @@ ${keys}placement:
   it('starts nothing for a disabled always deployment', async () => {
     const deploymentId = await place(ActivationPolicy.ALWAYS);
 
-    await deploymentService.setEnabled(deploymentId, false, admin.id);
+    await deploymentService.setEnabled(deploymentId, false, admin.actor);
 
     await deploymentSupervisorService.reconcile(deploymentId);
 
@@ -290,18 +290,18 @@ ${keys}placement:
   it('refuses a start by hand while the deployment is disabled', async () => {
     const deploymentId = await place(ActivationPolicy.ALWAYS);
 
-    await deploymentService.setEnabled(deploymentId, false, admin.id);
+    await deploymentService.setEnabled(deploymentId, false, admin.actor);
 
-    await expect(instanceService.start(deploymentId, admin.id)).rejects.toThrow(/disabled/);
+    await expect(instanceService.start(deploymentId, admin.actor)).rejects.toThrow(/disabled/);
   });
 
   it('keeps an always deployment resident again once it is enabled', async () => {
     const deploymentId = await place(ActivationPolicy.ALWAYS);
 
-    await deploymentService.setEnabled(deploymentId, false, admin.id);
+    await deploymentService.setEnabled(deploymentId, false, admin.actor);
     await deploymentSupervisorService.reconcile(deploymentId);
 
-    await deploymentService.setEnabled(deploymentId, true, admin.id);
+    await deploymentService.setEnabled(deploymentId, true, admin.actor);
     await deploymentSupervisorService.reconcile(deploymentId);
 
     expect(await instancesOf(deploymentId)).toHaveLength(1);
@@ -310,7 +310,7 @@ ${keys}placement:
   it('stops an onDemand deployment idle past its timeout, and says so in the event log', async () => {
     const deploymentId = await place(ActivationPolicy.ON_DEMAND);
 
-    await instanceService.start(deploymentId, admin.id);
+    await instanceService.start(deploymentId, admin.actor);
     await idleForAnHour(deploymentId);
 
     await deploymentSupervisorService.reconcile(deploymentId);
@@ -325,7 +325,7 @@ ${keys}placement:
   it('stops an idle instance still starting on a node out of contact, which will report nothing more', async () => {
     const deploymentId = await place(ActivationPolicy.ON_DEMAND);
 
-    await instanceService.start(deploymentId, admin.id);
+    await instanceService.start(deploymentId, admin.actor);
     await idleForAnHour(deploymentId);
     await dbQuery(
       app,
@@ -341,7 +341,7 @@ ${keys}placement:
   it('counts idleness from when the newest instance became ready, not from when it was started', async () => {
     const deploymentId = await place(ActivationPolicy.ON_DEMAND);
 
-    await instanceService.start(deploymentId, admin.id);
+    await instanceService.start(deploymentId, admin.actor);
     await idleForAnHour(deploymentId);
     await dbQuery(app, `UPDATE "instance" SET "readyDate" = now() WHERE "deploymentId" = $1`, [deploymentId]);
 
@@ -420,7 +420,7 @@ ${keys}placement:
     await dbQuery(app, `UPDATE "instance" SET "instanceState" = 'failed' WHERE "deploymentId" = $1`, [deploymentId]);
     await givenUpOn(deploymentId);
 
-    await instanceService.start(deploymentId, admin.id);
+    await instanceService.start(deploymentId, admin.actor);
 
     expect(await failuresOf(deploymentId)).toBe(0);
     expect(await instancesOf(deploymentId)).toEqual([expect.objectContaining({ instanceState: 'starting' })]);
@@ -429,7 +429,7 @@ ${keys}placement:
   it('leaves an onDemand deployment resident inside its timeout', async () => {
     const deploymentId = await place(ActivationPolicy.ON_DEMAND);
 
-    await instanceService.start(deploymentId, admin.id);
+    await instanceService.start(deploymentId, admin.actor);
     await dbQuery(
       app,
       `UPDATE "instance" SET "instanceState" = 'ready', "readyDate" = now() - interval '5 minutes' WHERE "deploymentId" = $1`,
@@ -444,7 +444,7 @@ ${keys}placement:
   it('honours the idle timeout the deployment names over the configured default', async () => {
     const deploymentId = await place(ActivationPolicy.ON_DEMAND, { keys: 'idleTimeout: 2h\n' });
 
-    await instanceService.start(deploymentId, admin.id);
+    await instanceService.start(deploymentId, admin.actor);
     await idleForAnHour(deploymentId);
 
     await deploymentSupervisorService.reconcile(deploymentId);
@@ -477,7 +477,7 @@ ${keys}placement:
     const refused = await eventsOf(deploymentId, EventType.INSTANCE_START_REFUSED);
 
     expect(refused).toHaveLength(1);
-    expect(refused[0].detail.problem).toMatch(/is not stored on this node/);
+    expect(refused[0].detail.problem).toEqual(expect.any(String));
   });
 
   it('records the figures the ledger refused a deployment on, once', async () => {

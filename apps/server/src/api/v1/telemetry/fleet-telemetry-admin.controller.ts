@@ -4,11 +4,14 @@ import { Observable } from 'rxjs';
 import { FleetTelemetryResponseDto, UserRoleId } from '@libs/dto';
 
 import { AllowedRoles } from '../user/decorators/allowed-roles.decorator';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { TelemetryAdminService } from './telemetry-admin.service';
+import { ApiEntryPointService } from '@/api/api-entry-point.service';
 
 import { withHeartbeat } from '@/common/sse';
 
+@EntryPoint(ApiEntryPointService)
 @Controller('api/v1/admin/telemetry')
 @AllowedRoles(UserRoleId.SYSTEM_ADMIN)
 export class FleetTelemetryAdminController {

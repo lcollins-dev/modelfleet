@@ -1,28 +1,12 @@
-import { Document, isMap, parse, parseDocument } from 'yaml';
+import { parse } from 'yaml';
 
-import type { ConfigurationDocument, ConfigurationValue, IConfigurationObject } from '@libs/dto';
+import { AuthoredDocument } from '@libs/dto';
+import type { ConfigurationDocument, ConfigurationValue, DocumentEdits, IConfigurationObject } from '@libs/dto';
 
-/** A key mapped to `undefined` is removed from the document. */
-export type DocumentEdits = Record<string, ConfigurationValue | undefined>;
+export type { DocumentEdits };
 
-/** Rewrites the authored YAML, so comments, key order and every key `edits` does not name survive. */
-export const applyToDocument = (document: string, edits: DocumentEdits): string => {
-  const parsed: Document = parseDocument(document);
-
-  if (!isMap(parsed.contents)) {
-    parsed.contents = parsed.createNode({});
-  }
-
-  for (const [key, value] of Object.entries(edits)) {
-    if (value === undefined) {
-      parsed.delete(key);
-    } else {
-      parsed.set(key, value);
-    }
-  }
-
-  return String(parsed);
-};
+export const applyToDocument = (document: string, edits: DocumentEdits): string =>
+  new AuthoredDocument(document).withEdits(edits);
 
 /** `null` where the text is not a mapping. */
 export const readDocument = (document: string): ConfigurationDocument | null => {

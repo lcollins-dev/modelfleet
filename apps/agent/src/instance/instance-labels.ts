@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { BackendId, ReadinessProbe, ProbeMethod } from '@libs/backends';
-import { BACKEND_LABEL, INSTANCE_LABEL } from '@libs/backends/runtime';
+import { ReadinessProbe, ProbeMethod } from '@libs/backends';
+import { INSTANCE_LABEL } from '@libs/backends/runtime';
 
 export const REVISION_LABEL = 'modelfleet.revision';
 export const PROBE_LABEL = 'modelfleet.probe';
@@ -45,13 +45,6 @@ export function readInstanceKey(labels: Record<string, string>): string | null {
   const instanceKey = labels[INSTANCE_LABEL] ?? '';
 
   return instanceKeySchema.safeParse(instanceKey).success ? instanceKey : null;
-}
-
-/** Null where the label names a backend this agent does not know. */
-export function readBackend(labels: Record<string, string>): BackendId | null {
-  const named = labels[BACKEND_LABEL];
-
-  return Object.values(BackendId).find(backend => backend === named) ?? null;
 }
 
 export function readRevision(labels: Record<string, string>): number {

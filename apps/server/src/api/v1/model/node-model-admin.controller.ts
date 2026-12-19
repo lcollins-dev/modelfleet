@@ -4,9 +4,12 @@ import { NodeModelInventoryResponseDto, UserRoleId, IdParamDto } from '@libs/dto
 
 import { AllowedRoles } from '../user/decorators/allowed-roles.decorator';
 import { ZodPipe } from '@/common/pipes/zod.pipe';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { ModelAdminService } from './model-admin.service';
+import { ApiEntryPointService } from '@/api/api-entry-point.service';
 
+@EntryPoint(ApiEntryPointService)
 @Controller('api/v1/admin/node/:nodeId/model')
 @AllowedRoles(UserRoleId.SYSTEM_ADMIN)
 export class NodeModelAdminController {

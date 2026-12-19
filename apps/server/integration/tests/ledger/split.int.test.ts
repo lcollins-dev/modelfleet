@@ -49,7 +49,7 @@ describe('A split across cards (integration)', () => {
       { deviceKey: CARD_B, usedBytes: 0 },
     ]);
 
-    const outcome = await instanceService.start(deploymentId, admin.id);
+    const outcome = await instanceService.start(deploymentId, admin.actor);
 
     expect(outcome.started).toHaveLength(0);
     expect(outcome.refused[0].problem).toMatch(new RegExp(`^Not enough memory on ${CARD_A} for \\d+\\.\\d GiB$`));

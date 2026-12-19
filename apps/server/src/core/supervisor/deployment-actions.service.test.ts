@@ -172,7 +172,7 @@ describe('DeploymentActionsService', () => {
       await deploymentActionsService.stopIdle(instances, 1_800_000);
 
       expect(instanceService.takeDown).toHaveBeenCalledWith(instances, {
-        actorId: null,
+        actor: null,
         reason: InstanceChangeReason.IDLE_TIMEOUT,
         note: ' after 30m idle',
       });
@@ -197,7 +197,7 @@ describe('DeploymentActionsService', () => {
       expect(instanceService.takeDown).toHaveBeenCalledWith(
         [instance],
         expect.objectContaining({
-          actorId: null,
+          actor: null,
           reason: InstanceChangeReason.SETTINGS_CHANGED,
           note: ' to restart it on the latest settings',
         })

@@ -5,11 +5,14 @@ import { EventListResponseDto, UserRoleId, EventFilterRequestDto, PageParamDto }
 
 import { AllowedRoles } from '../user/decorators/allowed-roles.decorator';
 import { ZodPipe } from '@/common/pipes/zod.pipe';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { EventAdminService } from './event-admin.service';
+import { ApiEntryPointService } from '@/api/api-entry-point.service';
 
 import { withHeartbeat } from '@/common/sse';
 
+@EntryPoint(ApiEntryPointService)
 @Controller('api/v1/admin/event')
 @AllowedRoles(UserRoleId.SYSTEM_ADMIN)
 export class EventAdminController {

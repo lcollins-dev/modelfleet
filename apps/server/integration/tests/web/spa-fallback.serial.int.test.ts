@@ -97,6 +97,13 @@ describe('Web app serving (integration, serial)', () => {
     expect(answer.body).not.toBe(INDEX_HTML);
   });
 
+  it('never serves the web app on the gateway port, answering its 404 instead', async () => {
+    const answer = await fetched(gatewayPort, '/sign-in');
+
+    expect(answer.status).toBe(404);
+    expect(JSON.parse(answer.body)).toHaveProperty('error.type', 'not_found_error');
+  });
+
   it('answers an unknown gateway route with a 404 rather than the web app', async () => {
     const answer = await fetched(gatewayPort, '/v1/does-not-exist');
 

@@ -279,23 +279,26 @@ describe('Model', () => {
       expect(wrapper.text()).toContain('qwen-research (custom licence)');
     });
 
-    it("reads a projector's encoders in place of a task", async () => {
+    it("reads a projector's modalities in place of a task", async () => {
       getModel.mockResolvedValue(
-        model(null, { type: ModelType.PROJECTOR, modalities: [ProjectorModality.VISION, ProjectorModality.AUDIO] })
+        model(null, {
+          type: ModelType.PROJECTOR,
+          modalities: [ProjectorModality.VISION, ProjectorModality.AUDIO, ProjectorModality.SPEECH],
+        })
       );
 
       const wrapper = await render();
 
-      expect(wrapper.text()).toContain('vision and audio');
+      expect(wrapper.text()).toContain('vision, audio, speech');
       expect(wrapper.text()).not.toContain('Unknown task');
     });
 
-    it('reads neither a task nor encoders for a LoRA adapter', async () => {
+    it('reads neither a task nor modalities for a LoRA adapter', async () => {
       getModel.mockResolvedValue(model(null, { type: ModelType.LORA }));
 
       const wrapper = await render();
 
-      expect(wrapper.text()).not.toContain('Encoders');
+      expect(wrapper.text()).not.toContain('Modalities');
       expect(wrapper.text()).not.toContain('Unknown task');
     });
   });

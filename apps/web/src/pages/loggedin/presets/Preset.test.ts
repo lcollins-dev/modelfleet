@@ -89,6 +89,16 @@ describe('Preset page', () => {
     wrapper.unmount();
   });
 
+  it('hides the replicas for a backend that does not support them', async () => {
+    getPreset.mockResolvedValue(preset({ backend: BackendId.VLLM, document: '', configuration: {} }));
+
+    const { wrapper } = await mountPreset();
+
+    expect(wrapper.get('[data-testid="preset-settings"]').text()).not.toContain('Replicas');
+
+    wrapper.unmount();
+  });
+
   it('saves straight through when no deployment inherits a changed key, keeping the authored document', async () => {
     getPresetImpact.mockResolvedValue({ affectedDeployments: 0, changedFields: [] });
 
@@ -104,6 +114,50 @@ describe('Preset page', () => {
       document: '# tuned\nreplicas: 2\n',
     });
     expect(useToastStore().toasts.at(-1)?.title).toBe('Preset saved');
+
+    wrapper.unmount();
+  });
+
+  it('saves a YAML edit as typed', async () => {
+    getPresetImpact.mockResolvedValue({ affectedDeployments: 0, changedFields: [] });
+
+    const { wrapper } = await mountPreset();
+
+    await clickButton(wrapper, 'YAML');
+    await wrapper.get('textarea[aria-label="Preset YAML"]').setValue('# tuned\nreplicas: 3 # busier\n');
+    await clickButton(wrapper, 'Save Changes');
+
+    expect(getPresetImpact).toHaveBeenCalledWith(3, { document: '# tuned\nreplicas: 3 # busier\n' });
+    expect(updatePreset).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ document: '# tuned\nreplicas: 3 # busier\n' })
+    );
+
+    wrapper.unmount();
+  });
+
+  it('keeps the comments of a YAML edit through a later form edit', async () => {
+    getPresetImpact.mockResolvedValue({ affectedDeployments: 0, changedFields: [] });
+
+    const { wrapper } = await mountPreset();
+
+    await clickButton(wrapper, 'YAML');
+    await wrapper.get('textarea[aria-label="Preset YAML"]').setValue('# tuned\nreplicas: 2 # busier\n');
+    await clickButton(wrapper, 'Form');
+
+    const replicas = wrapper.get<HTMLInputElement>('input[placeholder="Default: 1"]');
+
+    expect(replicas.element.value).toBe('2');
+
+    await replicas.setValue('4');
+    await replicas.trigger('blur');
+    await clickButton(wrapper, 'Save Changes');
+
+    expect(getPresetImpact).toHaveBeenCalledWith(3, { document: '# tuned\nreplicas: 4 # busier\n' });
+    expect(updatePreset).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ document: '# tuned\nreplicas: 4 # busier\n' })
+    );
 
     wrapper.unmount();
   });

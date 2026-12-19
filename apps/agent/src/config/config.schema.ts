@@ -41,9 +41,6 @@ export const environment = z.object({
   /** The Docker network the agent shares with the backends it runs. Nothing outside it reaches one. */
   INSTANCE_NETWORK: text('modelfleet-instances'),
 
-  INSTANCE_START_TIMEOUT_BASE: duration('2m'),
-  INSTANCE_START_TIMEOUT_PER_GIB: duration('20s'),
-
   INSTANCE_PROBE_TIMEOUT: duration('2s'),
   INSTANCE_PROBE_INITIAL_DELAY: duration('500ms'),
   INSTANCE_PROBE_MAX_DELAY: duration('5s'),

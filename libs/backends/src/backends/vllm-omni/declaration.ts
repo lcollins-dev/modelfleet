@@ -1,51 +1,56 @@
-import {
-  BackendField,
-  BackendFieldType,
-  CONFIGURATION_SCHEMA_VERSION,
-  BackendDeclaration,
-  extraFlagsField,
-} from '../../configuration';
-import { BackendImages, imageField } from '../../definition';
+import { BackendField, BackendFieldType, CONFIGURATION_SCHEMA_VERSION, BackendDeclaration } from '../../configuration';
 import { ModelFormat } from '../../model';
-import { enforceEagerField } from '../vllm/declaration';
-
-export const VLLM_OMNI_IMAGES: BackendImages = { cuda: 'vllm/vllm-omni:v0.32.0' };
 
 export const GPU_MEMORY_GIB_FIELD = 'gpuMemoryGib';
 
-const CONTAINER = 'container';
+export const ENFORCE_EAGER_FIELD = 'enforceEager';
+
 const MEMORY = 'memory';
 const ADVANCED = 'advanced';
 
 const fields: BackendField[] = [
-  imageField({
-    group: CONTAINER,
-    images: VLLM_OMNI_IMAGES,
-    description: 'Choose the container image and tag for each instance.',
-  }),
-
   {
     name: GPU_MEMORY_GIB_FIELD,
     label: 'GPU memory (GiB)',
-    description:
-      "Set the GPU memory the instance takes, in GiB. It is split between the stages of the model's pipeline in " +
-      "the proportions vLLM-Omni's own deploy config gives them, as a share of the card the instance runs on.",
+    description: 'GPU memory per instance, in GiB, shared across pipeline stages.',
     group: MEMORY,
     type: BackendFieldType.NUMBER,
     default: 12,
     min: 1,
     max: 1024,
   },
-  enforceEagerField(MEMORY),
+  {
+    name: ENFORCE_EAGER_FIELD,
+    label: 'Eager mode',
+    description: 'Start sooner and use less memory, but run slower.',
+    group: MEMORY,
+    type: BackendFieldType.BOOLEAN,
+  },
 
-  extraFlagsField(ADVANCED),
+  {
+    name: 'trustRemoteCode',
+    flag: '--trust-remote-code',
+    aliases: ['--no-trust-remote-code'],
+    label: 'Trust remote code',
+    description: "Runs Python code from the model's folder. Enable only if you trust its source.",
+    group: ADVANCED,
+    type: BackendFieldType.BOOLEAN,
+  },
+  {
+    name: 'stageInitTimeout',
+    flag: '--stage-init-timeout',
+    label: 'Stage start timeout (s)',
+    description: 'Seconds allowed for each pipeline stage to start before it fails.',
+    group: ADVANCED,
+    type: BackendFieldType.INTEGER,
+    min: 1,
+  },
 ];
 
 export const vllmOmniDeclaration: BackendDeclaration = {
   schemaVersion: CONFIGURATION_SCHEMA_VERSION,
   formats: [ModelFormat.SAFETENSORS],
   groups: [
-    { group: CONTAINER, label: 'Container' },
     { group: MEMORY, label: 'Memory' },
     { group: ADVANCED, label: 'Advanced' },
   ],

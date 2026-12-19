@@ -26,6 +26,7 @@ import { SupervisorPolicyService } from '@/core/supervisor/supervisor-policy.ser
 
 import { AcquireRefusal, IAcquireOptions } from '@/core/supervisor/supervisor.types';
 import { buildDeployment } from '@/test/deployment.factory';
+import { TEST_USER_ACTOR } from '@/test/event-actor.factory';
 import { buildInstance } from '@/test/instance.factory';
 
 const DEPLOYMENT_ID = 7;
@@ -306,9 +307,9 @@ describe('DeploymentSupervisorService', () => {
       planner.plan.mockResolvedValueOnce(planFor(victim()));
 
       await deploymentSupervisorService.reconcile(DEPLOYMENT_ID);
-      await deploymentSupervisorService.stopByHand(DEPLOYMENT_ID, 1);
+      await deploymentSupervisorService.stopByHand(DEPLOYMENT_ID, TEST_USER_ACTOR);
 
-      expect(stop).toHaveBeenCalledWith(DEPLOYMENT_ID, 1);
+      expect(stop).toHaveBeenCalledWith(DEPLOYMENT_ID, TEST_USER_ACTOR);
       expect(deploymentSupervisorService.factsFor(deployment, []).makingRoomNodeIds).toEqual([]);
     });
 
@@ -333,7 +334,7 @@ describe('DeploymentSupervisorService', () => {
         start: vi.fn((_id: number, _actor: number, maker: RoomMaker) => maker(deployment, [REFUSED], [])),
       });
 
-      await deploymentSupervisorService.startByHand(DEPLOYMENT_ID, 1, true);
+      await deploymentSupervisorService.startByHand(DEPLOYMENT_ID, TEST_USER_ACTOR, true);
 
       finishPlan(planFor(instance));
       await reconciling;
@@ -449,8 +450,8 @@ describe('DeploymentSupervisorService', () => {
 
       Object.assign(instanceService, { start });
 
-      await deploymentSupervisorService.startByHand(DEPLOYMENT_ID, 1, false);
-      await deploymentSupervisorService.startByHand(DEPLOYMENT_ID, 1, true);
+      await deploymentSupervisorService.startByHand(DEPLOYMENT_ID, TEST_USER_ACTOR, false);
+      await deploymentSupervisorService.startByHand(DEPLOYMENT_ID, TEST_USER_ACTOR, true);
 
       expect(start.mock.calls[0][2]).toBeNull();
       expect(start.mock.calls[1][2]).toEqual(expect.any(Function));
@@ -465,7 +466,7 @@ describe('DeploymentSupervisorService', () => {
 
       Object.assign(instanceService, { start });
 
-      await deploymentSupervisorService.startByHand(DEPLOYMENT_ID, 1, true);
+      await deploymentSupervisorService.startByHand(DEPLOYMENT_ID, TEST_USER_ACTOR, true);
       await deploymentSupervisorService.reconcile(DEPLOYMENT_ID);
 
       expect(instanceService.bringUp).toHaveBeenCalled();
@@ -722,7 +723,7 @@ describe('DeploymentSupervisorService', () => {
       const { acquiring } = await waiting();
 
       expect(instanceService.bringUp).toHaveBeenCalledWith(DEPLOYMENT_ID, {
-        actorId: null,
+        actor: null,
         reason: InstanceChangeReason.ON_REQUEST,
         note: ' to serve a request',
       });

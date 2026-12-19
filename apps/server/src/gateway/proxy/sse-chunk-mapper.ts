@@ -1,10 +1,11 @@
 import { Transform, TransformCallback } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 
-import { STREAM_DONE } from '@libs/backends/openai';
-
 const EVENT_SEPARATOR = '\n\n';
 const DATA_PREFIX = 'data:';
+
+/** The line a streamed response ends with, in place of a JSON chunk. */
+const STREAM_DONE = '[DONE]';
 
 export type ChunkMapper = (chunk: unknown) => unknown;
 

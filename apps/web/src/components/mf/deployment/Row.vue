@@ -19,6 +19,10 @@
         <ui-tag v-if="!props.deployment.enabled" type="error">Disabled</ui-tag>
       </template>
 
+      <ui-tag v-if="!props.deployment.placed" type="warning" data-testid="deployment-placement-needed">
+        No placement
+      </ui-tag>
+
       <ui-tag v-if="onOlderSettings" type="warning">Older settings</ui-tag>
     </div>
 

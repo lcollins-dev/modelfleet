@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BackendField, BackendFieldType, ModelType } from '@libs/backends';
 
-import { ConfigurationFormValue, readFieldValues, writeFieldValues } from '@/utils/configuration/fields';
+import { ConfigurationFormValue } from '@/utils/configuration/controls';
+import { readFieldValues, writeFieldValues } from '@/utils/configuration/fields';
 
 import { UiInput, UiNumberInput } from '@/components/ui';
 
@@ -142,6 +143,29 @@ describe('MfConfigurationField', () => {
       expect(wrapper.text()).toContain('From preset');
       expect(wrapper.text()).not.toContain('Overridden');
     });
+
+    it("says a deployment's environment variables add to the preset's rather than replacing them", () => {
+      const environment = field({ name: 'environment', type: BackendFieldType.ENVIRONMENT });
+      const wrapper = renderInherited(environment, 'A=1', 'B=2');
+
+      expect(wrapper.text()).toContain('Adds to preset values');
+      expect(wrapper.text()).toContain('Use only preset values');
+      expect(wrapper.text()).not.toContain('Use preset value');
+    });
+
+    it('names the preset value plainly for any other field', () => {
+      const wrapper = renderInherited(contextSize, 8192, 4096);
+
+      expect(wrapper.text()).toContain('Preset value');
+      expect(wrapper.text()).toContain('Use preset value');
+    });
+  });
+
+  it('renders an environment as a text box of NAME=value lines', () => {
+    const wrapper = render(field({ name: 'environment', type: BackendFieldType.ENVIRONMENT }), 'HF_TOKEN=secret');
+
+    expect(wrapper.find('textarea').element.value).toBe('HF_TOKEN=secret');
+    expect(wrapper.find('textarea').attributes('placeholder')).toBe('One NAME=value per line');
   });
 
   describe('a list field', () => {

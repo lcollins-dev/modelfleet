@@ -26,6 +26,7 @@ export const MAX_QUANTISATION_LENGTH = 32;
 export const MAX_DTYPE_LENGTH = 32;
 export const MAX_MODEL_NAME_LENGTH = 256;
 export const MAX_MODEL_TASKS = Object.values(ModelTask).length;
+export const MAX_PROJECTOR_MODALITIES = Object.values(ProjectorModality).length;
 
 /** Across every model a node reports, so its inventory stays inside the server's frame cap. */
 export const MAX_INVENTORY_TENSORS = 2048;
@@ -49,6 +50,7 @@ export type GgufTensor = z.infer<typeof ggufTensorSchema>;
 /** `LLAMA_MAX_LAYERS`, above any model that exists. */
 export const MAX_GGUF_LAYERS = 512;
 export const MAX_DECISION_TYPE_LENGTH = 32;
+export const MAX_PROJECTOR_TYPE_LENGTH = 64;
 
 const optionalCount = z.number().int().nonnegative().nullable().optional();
 const layerList = z.array(z.number().int().nonnegative()).max(MAX_GGUF_LAYERS);
@@ -85,6 +87,14 @@ export const ggufMetadataSchema = z.object({
   nextnLayerCount: optionalCount,
   compressRatios: optionalLayerList,
   decisionType: z.string().min(1).max(MAX_DECISION_TYPE_LENGTH).nullable().optional(),
+  vocabularySize: optionalCount,
+
+  /** One per encoder and codec a projector holds. Null on anything else. */
+  projectorTypes: z
+    .array(z.string().min(1).max(MAX_PROJECTOR_TYPE_LENGTH))
+    .max(MAX_PROJECTOR_MODALITIES)
+    .nullable()
+    .optional(),
 
   /**
    * The largest tensors across every shard, down to a floor the agent sets, so a small one is never listed. Null
@@ -126,7 +136,7 @@ export const modelEntrySchema = z.object({
   licence: modelLicenceSchema.nullable().optional(),
 
   /** Stated by a projector alone. */
-  modalities: z.array(z.enum(ProjectorModality)).max(2).nullable().optional(),
+  modalities: z.array(z.enum(ProjectorModality)).max(MAX_PROJECTOR_MODALITIES).nullable().optional(),
 
   /** The sum of the set where the model is sharded. */
   sizeBytes: z.number().int().nonnegative(),

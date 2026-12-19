@@ -2,6 +2,13 @@ import { z } from 'zod';
 
 import { timestamp } from '../../../fields';
 
+/** A key is refused outside its type exactly as an unknown key is. */
+export enum ApiKeyType {
+  INFERENCE = 'inference',
+  FLEET_READ = 'fleet_read',
+  FLEET_WRITE = 'fleet_write',
+}
+
 export const ListApiKeyDto = z.object({
   id: z.number(),
 
@@ -9,6 +16,8 @@ export const ListApiKeyDto = z.object({
   keyId: z.string(),
 
   name: z.string(),
+
+  type: z.enum(ApiKeyType),
 
   ownerId: z.number(),
 

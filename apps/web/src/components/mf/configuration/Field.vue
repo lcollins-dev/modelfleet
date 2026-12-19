@@ -11,9 +11,9 @@
 
     <template #default="{ input }">
       <ui-select
-        v-if="options !== null"
+        v-if="control.input === FieldInput.SELECT"
         v-bind="input"
-        :value="selectedOption"
+        :value="control.selectedOption(value)"
         :options="options"
         :placeholder="placeholder"
         clearable
@@ -21,29 +21,29 @@
       />
 
       <mf-configuration-model-reference
-        v-else-if="field.type === BackendFieldType.MODEL_REFERENCE"
+        v-else-if="control.input === FieldInput.MODEL_REFERENCE && modelType !== undefined"
         v-bind="input"
         :model-value="stringValue"
-        :model-type="field.modelType"
+        :model-type="modelType"
         :placeholder="placeholder"
         :inherited="inheritedReference"
         @update:model-value="setValue"
       />
 
       <ui-number-input
-        v-else-if="bounded !== null"
+        v-else-if="control.input === FieldInput.NUMBER"
         v-bind="input"
         :value="numberValue"
         :placeholder="placeholder"
-        :min="bounded.min"
-        :max="bounded.max"
-        :precision="bounded.precision"
+        :min="bounds?.min"
+        :max="bounds?.max"
+        :precision="bounds?.precision"
         clearable
         @update:value="setValue"
       />
 
       <ui-textarea
-        v-else-if="field.type === BackendFieldType.TEXT_LIST"
+        v-else-if="control.input === FieldInput.TEXTAREA"
         v-bind="input"
         :value="listText ?? ''"
         :placeholder="listPlaceholder"
@@ -54,7 +54,7 @@
       />
 
       <ui-input
-        v-else-if="field.type === BackendFieldType.NUMBER_LIST"
+        v-else-if="control.input === FieldInput.NUMBER_LIST"
         v-bind="input"
         :value="listText ?? ''"
         class="font-mono"
@@ -66,7 +66,7 @@
       />
 
       <ui-input
-        v-else
+        v-else-if="control.input === FieldInput.TEXT"
         v-bind="input"
         :value="stringValue ?? ''"
         :placeholder="placeholder"
@@ -76,7 +76,7 @@
 
       <div v-if="overridden" class="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
         <span class="min-w-0 truncate">
-          Preset value
+          {{ control.presetLabel }}
           <span class="font-mono text-normal">{{ describeConfigurationValue(inherited ?? null) }}</span>
         </span>
 
@@ -84,7 +84,7 @@
           <template #icon>
             <icon-settings-backup-restore class="size-4" />
           </template>
-          Use preset value
+          {{ control.restoreLabel }}
         </ui-button>
       </div>
     </template>
@@ -95,36 +95,18 @@
 import { computed, ref, watch } from 'vue';
 import IconSettingsBackupRestore from '~icons/material-symbols/settings-backup-restore-rounded';
 
-import { BackendField, BackendFieldType } from '@libs/backends';
+import { BackendField } from '@libs/backends';
 import type { ConfigurationValue } from '@libs/dto';
 
-import {
-  ConfigurationFormValue,
-  describeConfigurationValue,
-  describeDefault,
-  tidyListText,
-} from '@/utils/configuration/fields';
+import { ConfigurationFormValue, FIELD_CONTROLS, FieldInput } from '@/utils/configuration/controls';
+import { describeConfigurationValue, describeDefault, tidyListText } from '@/utils/configuration/fields';
 
-import { ISelectOption, UiButton, UiFormField, UiInput, UiNumberInput, UiSelect, UiTextarea } from '@/components/ui';
+import { UiButton, UiFormField, UiInput, UiNumberInput, UiSelect, UiTextarea } from '@/components/ui';
 
 import MfConfigurationFieldLabel from './FieldLabel.vue';
 import MfConfigurationModelReference from './ModelReference.vue';
 
-interface IBounds {
-  min?: number;
-  max?: number;
-  precision?: number;
-}
-
-const BOOLEAN_ON = 'on';
-const BOOLEAN_OFF = 'off';
-
 const NUMBER_LIST_CHARACTERS = /[\d.,\s-]/g;
-
-const BOOLEAN_OPTIONS: ISelectOption<string>[] = [
-  { label: 'On', value: BOOLEAN_ON },
-  { label: 'Off', value: BOOLEAN_OFF },
-];
 
 /** Vue casts an unbound prop whose type admits a boolean to false, so `inherited` needs its explicit default. */
 const props = withDefaults(
@@ -141,15 +123,10 @@ const props = withDefaults(
 
 const value = defineModel<ConfigurationFormValue>({ required: true });
 
+const control = computed(() => FIELD_CONTROLS.of(props.field));
+
 const stringValue = computed(() => (typeof value.value === 'string' ? value.value : null));
 const numberValue = computed(() => (typeof value.value === 'number' ? value.value : null));
-const selectedOption = computed(() => {
-  if (typeof value.value === 'boolean') {
-    return value.value ? BOOLEAN_ON : BOOLEAN_OFF;
-  }
-
-  return stringValue.value;
-});
 
 const inherits = computed(() => props.inherited !== undefined);
 
@@ -163,41 +140,17 @@ const placeholder = computed(() =>
     : `Default: ${props.defaultText ?? describeDefault(props.field)}`
 );
 
-const listPlaceholder = computed(() => {
-  if (fromPreset.value) {
-    return placeholder.value;
-  }
-
-  return props.field.type === BackendFieldType.TEXT_LIST
-    ? 'One entry per line'
-    : 'Comma separated, one share per device';
-});
+const listPlaceholder = computed(() =>
+  fromPreset.value ? placeholder.value : (control.value.listPlaceholder ?? placeholder.value)
+);
 
 const inheritedReference = computed(() => (typeof props.inherited === 'string' ? props.inherited : null));
 
-const options = computed<ISelectOption<string>[] | null>(() => {
-  if (props.field.type === BackendFieldType.BOOLEAN) {
-    return BOOLEAN_OPTIONS;
-  }
+const options = computed(() => control.value.options?.(props.field) ?? []);
 
-  if (props.field.type === BackendFieldType.CHOICE) {
-    return props.field.choices.map(choice => ({ label: choice, value: choice }));
-  }
+const bounds = computed(() => control.value.bounds?.(props.field));
 
-  return null;
-});
-
-const bounded = computed<IBounds | null>(() => {
-  if (props.field.type === BackendFieldType.INTEGER) {
-    return { min: props.field.min, max: props.field.max, precision: 0 };
-  }
-
-  if (props.field.type === BackendFieldType.NUMBER) {
-    return { min: props.field.min, max: props.field.max };
-  }
-
-  return null;
-});
+const modelType = computed(() => control.value.modelType?.(props.field));
 
 const setValue = (next: ConfigurationFormValue) => {
   value.value = next;
@@ -232,12 +185,6 @@ const tidyListInput = () => {
 };
 
 const setOption = (next: string | null) => {
-  if (props.field.type !== BackendFieldType.BOOLEAN) {
-    value.value = next;
-
-    return;
-  }
-
-  value.value = next === null ? null : next === BOOLEAN_ON;
+  value.value = control.value.optionValue(next);
 };
 </script>

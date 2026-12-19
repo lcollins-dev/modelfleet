@@ -5,11 +5,14 @@ import { NodeTelemetryStatusDto, UserRoleId, IdParamDto } from '@libs/dto';
 
 import { AllowedRoles } from '../user/decorators/allowed-roles.decorator';
 import { ZodPipe } from '@/common/pipes/zod.pipe';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { TelemetryAdminService } from './telemetry-admin.service';
+import { ApiEntryPointService } from '@/api/api-entry-point.service';
 
 import { withHeartbeat } from '@/common/sse';
 
+@EntryPoint(ApiEntryPointService)
 @Controller('api/v1/admin/node/:nodeId/telemetry')
 @AllowedRoles(UserRoleId.SYSTEM_ADMIN)
 export class TelemetryAdminController {

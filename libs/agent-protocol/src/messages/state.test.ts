@@ -4,32 +4,35 @@ import { z } from 'zod';
 import { IInstancePins } from '@libs/backends';
 import { IModelMetadata } from '@libs/backends/runtime';
 
-import { MAX_MODEL_PATH_LENGTH } from './model';
+import { MAX_MODEL_PATH_LENGTH, ModelTask } from './model';
 import {
   DesiredInstance,
   DesiredModel,
   MAX_COMPANIONS_PER_INSTANCE,
   desiredInstanceSchema,
+  desiredModelSchema,
   instancePinsSchema,
 } from './state';
 
 const DEVICE_KEY = 'GPU-11111111-2222-3333-4444-555555555555';
+
+const MODEL = {
+  sizeBytes: 4_368_439_296,
+  architecture: 'llama',
+  quantisation: 'Q4_K',
+  layerCount: 32,
+  embeddingLength: 4096,
+  headCount: 32,
+  headCountKv: 8,
+  contextLength: 8192,
+};
 
 const desiredInstance = (overrides: Partial<DesiredInstance> = {}): Record<string, unknown> => ({
   instanceKey: '01999999-1111-7111-8111-111111111111',
   revision: 1,
   backend: 'llama.cpp',
   servedModel: 'chat-8b',
-  model: {
-    sizeBytes: 4_368_439_296,
-    architecture: 'llama',
-    quantisation: 'Q4_K',
-    layerCount: 32,
-    embeddingLength: 4096,
-    headCount: 32,
-    headCountKv: 8,
-    contextLength: 8192,
-  },
+  model: MODEL,
   weightsPath: '/srv/models/llama-3-8b/model.gguf',
   configuration: { contextSize: 8192 },
   pins: { cpu: false, gpus: [DEVICE_KEY] },
@@ -109,7 +112,19 @@ describe('the companions a desired instance carries', () => {
 
 describe('desiredModelSchema', () => {
   it('states the same shape the estimates in libs/backends read', () => {
-    expectTypeOf<DesiredModel>().toEqualTypeOf<IModelMetadata>();
+    expectTypeOf<Omit<DesiredModel, 'tasks'>>().toEqualTypeOf<Omit<IModelMetadata, 'tasks'>>();
+
+    // zod infers an enum through a mapped type that the strict check never equates with the enum itself.
+    expectTypeOf<DesiredModel['tasks']>().toExtend<IModelMetadata['tasks']>();
+    expectTypeOf<IModelMetadata['tasks']>().toExtend<DesiredModel['tasks']>();
+  });
+
+  it("carries the model's tasks, and takes a model without them from a server predating the field", () => {
+    expect(desiredModelSchema.safeParse({ ...MODEL, tasks: [ModelTask.EMBEDDING] }).data?.tasks).toEqual([
+      ModelTask.EMBEDDING,
+    ]);
+    expect(desiredModelSchema.safeParse(MODEL).success).toBe(true);
+    expect(desiredModelSchema.safeParse({ ...MODEL, tasks: ['telepathy'] }).success).toBe(false);
   });
 });
 

@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { BackendField, BackendFieldType } from '@libs/backends';
 import type { ConfigurationValue } from '@libs/dto';
 
+import { ConfigurationFormValue, FIELD_CONTROLS } from './controls';
 import {
-  ConfigurationFormValue,
   describeConfigurationValue,
   describeDefault,
   describeImageDefault,
@@ -56,6 +56,17 @@ describe('readFieldValues', () => {
     expect(read(BackendFieldType.INTEGER, 'sixteen')).toBeNull();
   });
 
+  it('reads an environment one NAME=value per line', () => {
+    expect(read(BackendFieldType.ENVIRONMENT, { HF_TOKEN: 'secret', DEBUG: '1' })).toBe('HF_TOKEN=secret\nDEBUG=1');
+  });
+
+  it('reads an unquoted environment value as its YAML scalar, so saving keeps its text rather than a display label', () => {
+    const text = read(BackendFieldType.ENVIRONMENT, { DEBUG: true, PORT: 8080 });
+
+    expect(text).toBe('DEBUG=true\nPORT=8080');
+    expect(write(BackendFieldType.ENVIRONMENT, text)).toEqual({ DEBUG: 'true', PORT: '8080' });
+  });
+
   it('reads every declared field, so the form holds a control for each', () => {
     const fields = [field({ name: 'threads' }), field({ name: 'parallel' })];
 
@@ -101,8 +112,57 @@ describe('writeFieldValues', () => {
     expect(write(BackendFieldType.TEXT_LIST, '--mlock\n\n  --no-mmap  ')).toEqual(['--mlock', '--no-mmap']);
   });
 
+  it('writes each NAME=value line as a variable, splitting at the first =', () => {
+    expect(write(BackendFieldType.ENVIRONMENT, 'HF_TOKEN=a=b\n\n EMPTY= \nOMP_NUM_THREADS=8')).toEqual({
+      HF_TOKEN: 'a=b',
+      EMPTY: '',
+      OMP_NUM_THREADS: '8',
+    });
+  });
+
+  it('writes a bare name as null, which unsets the variable the preset sets, and reads it back the same', () => {
+    expect(write(BackendFieldType.ENVIRONMENT, ' HF_TOKEN \nEMPTY=')).toEqual({ HF_TOKEN: null, EMPTY: '' });
+    expect(read(BackendFieldType.ENVIRONMENT, { HF_TOKEN: null, EMPTY: '' })).toBe('HF_TOKEN\nEMPTY=');
+  });
+
+  it('trims the space around a variable name and its =', () => {
+    expect(write(BackendFieldType.ENVIRONMENT, 'FOO = bar\nBAZ\t=\tqux')).toEqual({ FOO: 'bar', BAZ: 'qux' });
+  });
+
+  it('writes a cleared environment as no key at all', () => {
+    expect(write(BackendFieldType.ENVIRONMENT, '  \n')).toBeUndefined();
+  });
+
   it('names a field the form holds no value for, so the key leaves the document', () => {
     expect(writeFieldValues([field({ name: 'threads' })], {})).toEqual({ threads: undefined });
+  });
+});
+
+describe('device fields', () => {
+  const projector = field({ type: BackendFieldType.DEVICE });
+  const draft = field({ type: BackendFieldType.DEVICE, hostName: 'none' });
+
+  it('reads and writes a GPU position, and RAM as the stored host value', () => {
+    expect(read(BackendFieldType.DEVICE, 1)).toBe(1);
+    expect(read(BackendFieldType.DEVICE, 'host')).toBe('host');
+    expect(read(BackendFieldType.DEVICE, 'CUDA1')).toBeNull();
+    expect(write(BackendFieldType.DEVICE, 0)).toBe(0);
+    expect(write(BackendFieldType.DEVICE, 'host')).toBe('host');
+  });
+
+  it('offers GPU positions from 0, and RAM only where the backend can keep the work there', () => {
+    const control = FIELD_CONTROLS.of(draft);
+    const draftOptions = control.options?.(draft) ?? [];
+    const projectorOptions = FIELD_CONTROLS.of(projector).options?.(projector) ?? [];
+
+    expect(projectorOptions.map(option => option.label)).not.toContain('RAM');
+    expect(draftOptions.slice(0, 2)).toEqual([
+      { label: 'GPU 0', value: '0' },
+      { label: 'GPU 1', value: '1' },
+    ]);
+    expect(draftOptions.at(-1)).toEqual({ label: 'RAM', value: 'host' });
+    expect(control.optionValue(control.selectedOption(2))).toBe(2);
+    expect(control.optionValue('host')).toBe('host');
   });
 });
 
@@ -142,6 +202,10 @@ describe('describeDefault', () => {
 
   it('leaves a field with no default to the backend', () => {
     expect(describeDefault(field({ type: BackendFieldType.INTEGER }))).toBe('the backend decides');
+  });
+
+  it('says an environment adds no variables by default', () => {
+    expect(describeDefault(field({ type: BackendFieldType.ENVIRONMENT }))).toBe('none');
   });
 });
 

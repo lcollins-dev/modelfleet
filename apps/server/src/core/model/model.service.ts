@@ -7,12 +7,13 @@ import { Transactional } from 'typeorm-transactional';
 import { ModelFormat, ModelTask, ModelType, ServerMessageType } from '@libs/agent-protocol';
 import { EventPartyType, EventSeverity, EventType, ModelState } from '@libs/dto';
 
+import { Node } from '../node/entities/node.entity';
 import { Availability } from './entities/availability.entity';
 import { Model } from './entities/model.entity';
 
 import { AgentConnectionService } from '../agent/agent-connection.service';
 import { EventService } from '../event/event.service';
-import { NodeService } from '../node/node.service';
+import { NODE_OFFLINE_MESSAGE, NodeService } from '../node/node.service';
 
 import { ModelUsageRegistry } from './model-usage.registry';
 
@@ -109,9 +110,17 @@ export class ModelService {
     return this.availabilityRepository.findOne({ where: { modelId, nodeId } });
   }
 
-  /** Asks a node to sweep the directories it is configured with. Dropped where the node holds no session. */
-  requestScan(nodeId: number): void {
-    this.agentConnectionService.send(nodeId, ServerMessageType.SCAN_MODELS, {});
+  /** Asks a node to sweep the directories it is configured with. Refused where the node holds no session, which would drop it. */
+  requestScan(node: Node): void {
+    const unavailable =
+      this.nodeService.getUnavailableReason(node) ??
+      (this.agentConnectionService.isConnected(node.id) ? null : NODE_OFFLINE_MESSAGE);
+
+    if (unavailable !== null) {
+      throw new BadRequestException(unavailable);
+    }
+
+    this.agentConnectionService.send(node.id, ServerMessageType.SCAN_MODELS, {});
   }
 
   /** A fingerprint that matches nothing is absent from the map, not an error. */
@@ -220,6 +229,8 @@ export class ModelService {
     if (isDeepStrictEqual(this.inTaskOrder(model.tasks), this.inTaskOrder(previousTasks))) {
       return;
     }
+
+    await this.modelUsageRegistry.tasksChanged(model.id);
 
     const listed = model.tasks.length > 0 ? model.tasks.join(', ') : 'unknown';
     const message =

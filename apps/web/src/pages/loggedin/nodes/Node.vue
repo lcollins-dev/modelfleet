@@ -127,12 +127,15 @@
 
       <ui-card title="Models" subtitle="Weights found in this node's folders." flush data-testid="models-card">
         <template #header-extra>
-          <ui-button :loading="pending === 'scan'" @click="doScanModels">
-            <template #icon>
-              <icon-refresh class="size-4" />
-            </template>
-            Rescan
-          </ui-button>
+          <!-- A disabled button fires no mouse events, so the reason hangs on a wrapper to show on hover. -->
+          <span :title="scanUnavailableReason ?? undefined">
+            <ui-button :loading="pending === 'scan'" :disabled="scanUnavailableReason !== null" @click="doScanModels">
+              <template #icon>
+                <icon-refresh class="size-4" />
+              </template>
+              Rescan
+            </ui-button>
+          </span>
         </template>
 
         <!-- Keyed by page so changing page returns the rows to the top rather than keeping the last page's offset. -->
@@ -273,7 +276,7 @@ import { formatDate, formatRelativeDate } from '@/utils/format/date';
 import { formatBytes } from '@/utils/format/number';
 import { formatTelemetryState, usageTone } from '@/utils/gpu';
 import { companionLabel, formatModelKind, modelLabel } from '@/utils/model';
-import { formatNodeState, nodeStateTone } from '@/utils/node';
+import { formatNodeState, nodeStateTone, nodeUnavailableReason } from '@/utils/node';
 
 import { useLogService } from '@/services/LogService';
 import { ISseSubscription } from '@/services/api/SseService';
@@ -399,6 +402,8 @@ const pending = ref<PendingAction | null>(null);
 const subscription = shallowRef<ISseSubscription | null>(null);
 const telemetrySubscription = shallowRef<ISseSubscription | null>(null);
 const instanceSubscription = shallowRef<ISseSubscription | null>(null);
+
+const scanUnavailableReason = computed(() => (node.value === null ? null : nodeUnavailableReason(node.value.state)));
 
 const telemetryErrors = computed(() => telemetryStatus.value?.errors ?? []);
 

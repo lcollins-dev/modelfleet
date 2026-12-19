@@ -29,9 +29,10 @@
         :segments="STATUS_FILTERS"
       />
 
-      <ui-table :columns="TABLE_COLUMNS" :min-width="760">
+      <ui-table :columns="TABLE_COLUMNS" :min-width="860">
         <ui-table-head>
           <span>Key</span>
+          <span>Type</span>
           <span>State</span>
           <span>Owner</span>
           <span>Last used</span>
@@ -44,6 +45,8 @@
             <div class="truncate font-medium text-header">{{ apiKey.name }}</div>
             <div class="mt-0.5 truncate font-mono text-xs text-muted">mfk_{{ apiKey.keyId }}</div>
           </div>
+
+          <span class="text-xs" data-testid="api-key-type">{{ formatApiKeyType(apiKey.type) }}</span>
 
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <ui-tag v-if="apiKey.revokedDate === null" type="success">Active</ui-tag>
@@ -108,6 +111,7 @@ import { ApiKeyListStatus, EventPartyType, UserRoleId } from '@libs/dto';
 
 import { DialogType } from '@/types/dialog';
 
+import { formatApiKeyType } from '@/utils/apiKey';
 import { formatDate, formatRelativeDate } from '@/utils/format/date';
 
 import { useLogService } from '@/services/LogService';
@@ -136,10 +140,10 @@ import { usePagedList } from '@/composables/usePagedList';
 
 usePage({
   title: 'API keys',
-  subtitle: 'Keys for calling the fleet from any OpenAI-compatible client.',
+  subtitle: 'Keys for OpenAI-compatible clients and agents that read the fleet over MCP.',
 });
 
-const TABLE_COLUMNS = 'minmax(0, 1fr) 11rem 9rem 6.5rem 6.5rem 5.5rem';
+const TABLE_COLUMNS = 'minmax(0, 1fr) 7rem 11rem 9rem 6.5rem 6.5rem 5.5rem';
 
 const STATUS_FILTERS: ISegmentedControlOption<ApiKeyListStatus>[] = [
   { value: ApiKeyListStatus.ANY, label: 'All' },

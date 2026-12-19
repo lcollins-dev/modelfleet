@@ -86,14 +86,6 @@ export class ConfigService {
     return this.env.INSTANCE_NETWORK;
   }
 
-  get instanceStartTimeoutBaseMs() {
-    return ms(this.env.INSTANCE_START_TIMEOUT_BASE);
-  }
-
-  get instanceStartTimeoutPerGibMs() {
-    return ms(this.env.INSTANCE_START_TIMEOUT_PER_GIB);
-  }
-
   get gpuHeadroomBytes() {
     return this.env.GPU_HEADROOM_MIB * 1024 * 1024;
   }

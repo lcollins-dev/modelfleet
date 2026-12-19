@@ -15,12 +15,15 @@ import { GetUser } from './decorators/user.decorator';
 import { ALLOWED_DURING_SETUP_METADATA_KEY } from './guards/auth.guard';
 import { NoAuth } from '@/api/v1/user/decorators/no-auth.decorator';
 import { ZodPipe } from '@/common/pipes/zod.pipe';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { User } from '@/core/user/entities/user.entity';
 
+import { ApiEntryPointService } from '@/api/api-entry-point.service';
 import { EventService } from '@/core/event/event.service';
 import { UserService } from '@/core/user/user.service';
 
+@EntryPoint(ApiEntryPointService)
 @Controller('api/v1/user')
 export class UserController {
   private readonly logger = new Logger(UserController.name);

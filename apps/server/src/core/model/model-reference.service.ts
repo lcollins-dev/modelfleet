@@ -5,6 +5,7 @@ import {
   configuredValues,
   declarationFor,
   ModelType,
+  ProjectorModality,
   ReferenceRequirement,
   referencedModels,
 } from '@libs/backends';
@@ -42,6 +43,13 @@ export class ModelReferenceService {
       modelType: reference.field.modelType,
       model: models.get(reference.fingerprint),
     }));
+  }
+
+  /** A projector a scan has not read yet adds none. */
+  async projectorModalities(backend: BackendId, configuration: ConfigurationDocument): Promise<ProjectorModality[]> {
+    const references = await this.resolve(backend, configuration);
+
+    return references.flatMap(reference => reference.model?.modalities ?? []);
   }
 
   /**

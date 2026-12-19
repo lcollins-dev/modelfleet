@@ -21,6 +21,7 @@ import { FitRefusal, IFitReport, VramLedgerService } from '@/core/ledger/vram-le
 import { NodeService } from '@/core/node/node.service';
 
 import { buildDeployment, TEST_DEPLOYMENT_ID, TEST_REVISION } from '@/test/deployment.factory';
+import { TEST_API_KEY_ACTOR, TEST_USER_ACTOR } from '@/test/event-actor.factory';
 import { buildInstance, TEST_DEVICE_KEY, TEST_INSTANCE_KEY } from '@/test/instance.factory';
 import { buildNode, TEST_NODE_ID } from '@/test/node.factory';
 
@@ -30,8 +31,6 @@ vi.mock('typeorm-transactional', () => {
 });
 
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-const TEST_ACTOR_ID = 7;
 
 const TOO_LARGE: IFitReport = {
   launchMode: LaunchMode.GPU_ONLY,
@@ -132,7 +131,7 @@ describe('InstanceService', () => {
   });
 
   it('records the instance against the node and the hardware the placement resolved to', async () => {
-    const [instance] = (await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).started;
+    const [instance] = (await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).started;
 
     expect(instance).toMatchObject({
       deploymentId: TEST_DEPLOYMENT_ID,
@@ -144,7 +143,7 @@ describe('InstanceService', () => {
   });
 
   it("keys the instance with a uuidv7, so one node's keys sort by when they were issued", async () => {
-    const [instance] = (await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).started;
+    const [instance] = (await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).started;
 
     expect(instance.instanceKey).toMatch(UUID_V7);
   });
@@ -155,7 +154,7 @@ describe('InstanceService', () => {
       { nodeId: 99, pins: { cpu: true, gpus: [] }, problem: null },
     ]);
 
-    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(outcome.started).toHaveLength(2);
     expect(instanceDesiredStateService.publish).toHaveBeenCalledTimes(2);
@@ -166,7 +165,7 @@ describe('InstanceService', () => {
 
     instanceLaunchService.resolvePlacements.mockResolvedValue([{ nodeId: TEST_NODE_ID, pins, problem: null }]);
 
-    const [instance] = (await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).started;
+    const [instance] = (await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).started;
 
     expect(instance.pins).toEqual(pins);
   });
@@ -174,7 +173,7 @@ describe('InstanceService', () => {
   it('creates replicas of the placement on each node it names', async () => {
     instanceLaunchService.replicasOf.mockReturnValue(3);
 
-    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(outcome.started).toHaveLength(3);
   });
@@ -183,7 +182,7 @@ describe('InstanceService', () => {
     instanceLaunchService.replicasOf.mockReturnValue(3);
     instanceRepository.find.mockResolvedValue([buildInstance(), buildInstance()]);
 
-    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(outcome.started).toHaveLength(1);
   });
@@ -198,7 +197,7 @@ describe('InstanceService', () => {
       return Promise.resolve();
     });
 
-    const change = { actorId: null, reason: InstanceChangeReason.ON_REQUEST };
+    const change = { actor: null, reason: InstanceChangeReason.ON_REQUEST };
     const outcomes = await Promise.all([
       instanceService.bringUp(TEST_DEPLOYMENT_ID, change),
       instanceService.bringUp(TEST_DEPLOYMENT_ID, change),
@@ -214,7 +213,7 @@ describe('InstanceService', () => {
       { nodeId: 99, pins: { cpu: true, gpus: [] }, problem: 'This node is offline' },
     ]);
 
-    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(outcome.started).toHaveLength(1);
     expect(outcome.refused).toEqual([{ nodeId: 99, pins: { cpu: true, gpus: [] }, problem: 'This node is offline' }]);
@@ -224,7 +223,7 @@ describe('InstanceService', () => {
   it('passes over a node without room, carrying the figures that refused it', async () => {
     instanceAdmissionService.admit.mockResolvedValue({ problem: TOO_LARGE_PROBLEM, capacity: TOO_LARGE });
 
-    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(outcome.started).toHaveLength(0);
     expect(outcome.refused).toEqual([expect.objectContaining({ problem: TOO_LARGE_PROBLEM, capacity: TOO_LARGE })]);
@@ -237,7 +236,7 @@ describe('InstanceService', () => {
       .mockResolvedValueOnce({ problem: null })
       .mockResolvedValueOnce({ problem: TOO_LARGE_PROBLEM, capacity: TOO_LARGE });
 
-    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(outcome.started).toHaveLength(1);
     expect(outcome.refused).toHaveLength(1);
@@ -245,7 +244,7 @@ describe('InstanceService', () => {
   });
 
   it('admits under the key the row is written with', async () => {
-    const [instance] = (await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).started;
+    const [instance] = (await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).started;
 
     expect(instanceAdmissionService.admit).toHaveBeenCalledWith(
       expect.anything(),
@@ -257,7 +256,7 @@ describe('InstanceService', () => {
   it('releases what the ledger admitted where the write fails', async () => {
     instanceRepository.insert.mockRejectedValue(new Error('connection lost'));
 
-    await expect(instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).rejects.toThrow('connection lost');
+    await expect(instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).rejects.toThrow('connection lost');
 
     const [, , instanceKey] = instanceAdmissionService.admit.mock.calls[0] as [unknown, unknown, string];
 
@@ -267,7 +266,7 @@ describe('InstanceService', () => {
   it('records a refusal for capacity by hand as an event carrying the figures', async () => {
     instanceAdmissionService.admit.mockResolvedValue({ problem: TOO_LARGE_PROBLEM, capacity: TOO_LARGE });
 
-    await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(eventService.recordEvent).toHaveBeenCalledWith(
       EventType.INSTANCE_START_REFUSED,
@@ -283,25 +282,25 @@ describe('InstanceService', () => {
   it("leaves a refusal the loop met to the loop's own record", async () => {
     instanceAdmissionService.admit.mockResolvedValue({ problem: TOO_LARGE_PROBLEM, capacity: TOO_LARGE });
 
-    await instanceService.bringUp(TEST_DEPLOYMENT_ID, { actorId: null, reason: InstanceChangeReason.ALWAYS_POLICY });
+    await instanceService.bringUp(TEST_DEPLOYMENT_ID, { actor: null, reason: InstanceChangeReason.ALWAYS_POLICY });
 
     expect(eventService.recordEvent).not.toHaveBeenCalled();
   });
 
   it('asks the node for its new set once the row exists', async () => {
-    await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(instanceDesiredStateService.publish).toHaveBeenCalledWith(TEST_NODE_ID);
   });
 
-  it('records the start in the event log against the deployment', async () => {
-    await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+  it.each([TEST_USER_ACTOR, TEST_API_KEY_ACTOR])('records the start by $actorType in the event log', async actor => {
+    await instanceService.start(TEST_DEPLOYMENT_ID, actor);
 
     expect(eventService.recordEvent).toHaveBeenCalledWith(
       EventType.INSTANCE_STARTED,
       expect.anything(),
       expect.objectContaining({
-        actorType: EventPartyType.USER,
+        ...actor,
         subjectType: EventPartyType.DEPLOYMENT,
         subjectId: `${TEST_DEPLOYMENT_ID}`,
       })
@@ -310,7 +309,7 @@ describe('InstanceService', () => {
 
   it('records the reason the start fired, so the log says which rule brought the instance up', async () => {
     await instanceService.bringUp(TEST_DEPLOYMENT_ID, {
-      actorId: null,
+      actor: null,
       reason: InstanceChangeReason.ALWAYS_POLICY,
       note: ' to keep it resident',
     });
@@ -338,7 +337,7 @@ describe('InstanceService', () => {
       },
     });
 
-    await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(eventService.recordEvent).toHaveBeenCalledWith(
       EventType.INSTANCE_STARTED,
@@ -353,7 +352,7 @@ describe('InstanceService', () => {
   });
 
   it('names no actor where the loop acted rather than a user', async () => {
-    await instanceService.bringUp(TEST_DEPLOYMENT_ID, { actorId: null, reason: InstanceChangeReason.ALWAYS_POLICY });
+    await instanceService.bringUp(TEST_DEPLOYMENT_ID, { actor: null, reason: InstanceChangeReason.ALWAYS_POLICY });
 
     const [, , options] = eventService.recordEvent.mock.calls[0] as [unknown, unknown, Record<string, unknown>];
 
@@ -364,14 +363,14 @@ describe('InstanceService', () => {
   it('refuses a start while the deployment is disabled', async () => {
     deploymentService.findWithThrow.mockResolvedValue(buildDeployment({ enabled: false }));
 
-    await expect(instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).rejects.toThrow(/disabled/);
+    await expect(instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).rejects.toThrow(/disabled/);
     expect(instanceRepository.insert).not.toHaveBeenCalled();
   });
 
   it('records nothing where the placement is refused', async () => {
     instanceLaunchService.resolvePlacements.mockRejectedValue(new Error('no devices are pinned'));
 
-    await expect(instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).rejects.toThrow();
+    await expect(instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).rejects.toThrow();
     expect(instanceRepository.insert).not.toHaveBeenCalled();
   });
 
@@ -380,7 +379,7 @@ describe('InstanceService', () => {
 
     instanceRepository.find.mockResolvedValueOnce([failed]).mockResolvedValue([]);
 
-    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(instanceRepository.delete).toHaveBeenCalledWith({ id: failed.id });
     expect(outcome.started).toHaveLength(1);
@@ -389,7 +388,7 @@ describe('InstanceService', () => {
   it('keeps the run of failed starts where a start by hand started nothing', async () => {
     instanceLaunchService.resolvePlacements.mockRejectedValue(new Error('no devices are pinned'));
 
-    await expect(instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).rejects.toThrow();
+    await expect(instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).rejects.toThrow();
     expect(deploymentService.clearLaunchFailures).not.toHaveBeenCalled();
   });
 
@@ -398,7 +397,7 @@ describe('InstanceService', () => {
 
     instanceService.instanceChanges().subscribe(changes);
 
-    await instanceService.takeDown([buildInstance()], { actorId: null, reason: InstanceChangeReason.IDLE_TIMEOUT });
+    await instanceService.takeDown([buildInstance()], { actor: null, reason: InstanceChangeReason.IDLE_TIMEOUT });
 
     expect(changes).toHaveBeenCalledWith([TEST_DEPLOYMENT_ID]);
   });
@@ -406,7 +405,7 @@ describe('InstanceService', () => {
   it('drops the row and republishes, which is what removes the container', async () => {
     instanceRepository.find.mockResolvedValue([buildInstance()]);
 
-    await instanceService.stop(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    await instanceService.stop(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(instanceRepository.delete).toHaveBeenCalledWith({ id: 5 });
     expect(instanceDesiredStateService.publish).toHaveBeenCalledWith(TEST_NODE_ID);
@@ -415,27 +414,27 @@ describe('InstanceService', () => {
   it('publishes once per node, however many of the rows sat on it', async () => {
     instanceRepository.find.mockResolvedValue([buildInstance(), buildInstance()]);
 
-    await instanceService.stop(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    await instanceService.stop(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     expect(instanceRepository.delete).toHaveBeenCalledTimes(2);
     expect(instanceDesiredStateService.publish).toHaveBeenCalledExactlyOnceWith(TEST_NODE_ID);
   });
 
-  it('records the stop in the event log', async () => {
+  it.each([TEST_USER_ACTOR, TEST_API_KEY_ACTOR])('records the stop by $actorType in the event log', async actor => {
     instanceRepository.find.mockResolvedValue([buildInstance()]);
 
-    await instanceService.stop(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    await instanceService.stop(TEST_DEPLOYMENT_ID, actor);
 
     expect(eventService.recordEvent).toHaveBeenCalledWith(
       EventType.INSTANCE_STOPPED,
       expect.anything(),
-      expect.objectContaining({ actorType: EventPartyType.USER, subjectType: EventPartyType.DEPLOYMENT })
+      expect.objectContaining({ ...actor, subjectType: EventPartyType.DEPLOYMENT })
     );
   });
 
   it('drops the rows the loop hands it, whatever put them there', async () => {
     await instanceService.takeDown([buildInstance()], {
-      actorId: null,
+      actor: null,
       reason: InstanceChangeReason.IDLE_TIMEOUT,
       note: ' after 15m idle',
     });
@@ -446,14 +445,14 @@ describe('InstanceService', () => {
   it('keeps a stopped instance counted in the ledger until its container goes', async () => {
     const instance = buildInstance();
 
-    await instanceService.takeDown([instance], { actorId: null, reason: InstanceChangeReason.IDLE_TIMEOUT });
+    await instanceService.takeDown([instance], { actor: null, reason: InstanceChangeReason.IDLE_TIMEOUT });
 
     expect(vramLedgerService.markStopping).toHaveBeenCalledWith([instance.instanceKey]);
   });
 
   it("carries a failed instance's last output into its stop event", async () => {
     await instanceService.takeDown([buildInstance({ message: 'CUDA error: out of memory' })], {
-      actorId: null,
+      actor: null,
       reason: InstanceChangeReason.LAUNCH_OVERRAN,
     });
 
@@ -469,7 +468,7 @@ describe('InstanceService', () => {
   it('records no second stop for a row another path already dropped', async () => {
     instanceRepository.delete.mockResolvedValue({ affected: 0 });
 
-    await instanceService.takeDown([buildInstance()], { actorId: null, reason: InstanceChangeReason.LAUNCH_OVERRAN });
+    await instanceService.takeDown([buildInstance()], { actor: null, reason: InstanceChangeReason.LAUNCH_OVERRAN });
 
     expect(eventService.recordEvent).not.toHaveBeenCalled();
   });
@@ -479,7 +478,7 @@ describe('InstanceService', () => {
 
     await expect(
       instanceService.takeDown([buildInstance(), buildInstance({ id: 6, instanceKey: 'second' })], {
-        actorId: null,
+        actor: null,
         reason: InstanceChangeReason.IDLE_TIMEOUT,
       })
     ).rejects.toThrow('lost');
@@ -488,7 +487,7 @@ describe('InstanceService', () => {
   });
 
   it('refuses a stop where the deployment holds no rows', async () => {
-    await expect(instanceService.stop(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).rejects.toThrow(
+    await expect(instanceService.stop(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).rejects.toThrow(
       'This deployment has no running instances to stop'
     );
   });
@@ -496,7 +495,7 @@ describe('InstanceService', () => {
   it('announces a start, so an open screen refetches without a reload', async () => {
     const changed = firstValueFrom(instanceService.instancesChanged());
 
-    await instanceService.start(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+    await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
     await expect(changed).resolves.toBeUndefined();
   });
@@ -576,7 +575,7 @@ describe('InstanceService', () => {
     it('asks for no evictions on a hand start with no room maker', async () => {
       instanceAdmissionService.admit.mockResolvedValue({ problem: TOO_LARGE_PROBLEM, capacity: TOO_LARGE });
 
-      const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, 1);
+      const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
       expect(outcome.refused).toHaveLength(1);
       expect(outcome.evicting).toEqual([]);
@@ -587,7 +586,7 @@ describe('InstanceService', () => {
 
       const makeRoom = vi.fn().mockResolvedValue({ standing: [], makingRoom: true, evicting: [victim] });
 
-      const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, 1, makeRoom);
+      const outcome = await instanceService.start(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR, makeRoom);
 
       expect(makeRoom).toHaveBeenCalledTimes(1);
       expect(outcome).toMatchObject({ refused: [], evicting: [victim] });
@@ -603,7 +602,7 @@ describe('InstanceService', () => {
 
       await instanceService.start(
         TEST_DEPLOYMENT_ID,
-        1,
+        TEST_USER_ACTOR,
         vi.fn().mockResolvedValue({ standing: [], makingRoom: true, evicting: [victim] })
       );
 
@@ -729,35 +728,39 @@ describe('InstanceService', () => {
     });
 
     describe('requestRestart', () => {
-      it('marks instances on older settings and records the operator', async () => {
-        const instance = onOlderSettings();
+      it.each([TEST_USER_ACTOR, TEST_API_KEY_ACTOR])(
+        'marks instances on older settings and records the $actorType',
+        async actor => {
+          const instance = onOlderSettings();
 
-        instanceRepository.find.mockResolvedValue([
-          onOlderSettings({ id: 6, configurationRevision: TEST_REVISION }),
-          instance,
-        ]);
+          instanceRepository.find.mockResolvedValue([
+            onOlderSettings({ id: 6, configurationRevision: TEST_REVISION }),
+            instance,
+          ]);
 
-        await instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+          await instanceService.requestRestart(TEST_DEPLOYMENT_ID, actor);
 
-        expect(instanceRepository.update.mock.calls[0][0]).toMatchObject({ id: In([instance.id]) });
-        expect(instanceRepository.update.mock.calls[0][1]).toEqual({ restartRequestedDate: expect.any(Date) as Date });
-        expect(eventService.recordEvent).toHaveBeenCalledWith(
-          EventType.DEPLOYMENT_RESTART_REQUESTED,
-          expect.anything(),
-          expect.objectContaining({
-            actorType: EventPartyType.USER,
-            actorId: `${TEST_ACTOR_ID}`,
-            detail: expect.objectContaining({ instances: 1 }) as object,
-          })
-        );
-      });
+          expect(instanceRepository.update.mock.calls[0][0]).toMatchObject({ id: In([instance.id]) });
+          expect(instanceRepository.update.mock.calls[0][1]).toEqual({
+            restartRequestedDate: expect.any(Date) as Date,
+          });
+          expect(eventService.recordEvent).toHaveBeenCalledWith(
+            EventType.DEPLOYMENT_RESTART_REQUESTED,
+            expect.anything(),
+            expect.objectContaining({
+              ...actor,
+              detail: expect.objectContaining({ instances: 1 }) as object,
+            })
+          );
+        }
+      );
 
       it('emits a change to trigger immediate reconciliation', async () => {
         instanceRepository.find.mockResolvedValue([onOlderSettings()]);
 
         const changed = firstValueFrom(instanceService.instanceChanges());
 
-        await instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+        await instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
         await expect(changed).resolves.toEqual([TEST_DEPLOYMENT_ID]);
       });
@@ -768,7 +771,7 @@ describe('InstanceService', () => {
           .mockResolvedValueOnce({ problem: null })
           .mockResolvedValueOnce({ problem: TOO_LARGE_PROBLEM });
 
-        await expect(instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).rejects.toThrow(
+        await expect(instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).rejects.toThrow(
           TOO_LARGE_PROBLEM
         );
 
@@ -780,7 +783,7 @@ describe('InstanceService', () => {
 
         instanceRepository.find.mockResolvedValue([instance]);
 
-        await instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+        await instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
         expect(instanceAdmissionService.previewReleasing).toHaveBeenCalledWith(
           expect.anything(),
@@ -793,7 +796,7 @@ describe('InstanceService', () => {
         instanceRepository.find.mockResolvedValue([onOlderSettings()]);
         instanceAdmissionService.previewReleasing.mockResolvedValue({ problem: TOO_LARGE_PROBLEM });
 
-        await expect(instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).rejects.toThrow(
+        await expect(instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).rejects.toThrow(
           `rig-a: ${TOO_LARGE_PROBLEM}`
         );
 
@@ -804,7 +807,7 @@ describe('InstanceService', () => {
       it('refuses a disabled deployment', async () => {
         deploymentService.findWithThrow.mockResolvedValue(buildDeployment({ enabled: false }));
 
-        await expect(instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID)).rejects.toThrow(
+        await expect(instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR)).rejects.toThrow(
           BadRequestException
         );
       });
@@ -812,7 +815,7 @@ describe('InstanceService', () => {
       it('records nothing when all instances on older settings are already marked', async () => {
         instanceRepository.find.mockResolvedValue([onOlderSettings({ restartRequestedDate: new Date() })]);
 
-        await instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_ACTOR_ID);
+        await instanceService.requestRestart(TEST_DEPLOYMENT_ID, TEST_USER_ACTOR);
 
         expect(instanceRepository.update).not.toHaveBeenCalled();
         expect(eventService.recordEvent).not.toHaveBeenCalled();
@@ -831,7 +834,7 @@ describe('InstanceService', () => {
           .mockResolvedValueOnce(true)
           .mockRejectedValueOnce(new BadRequestException('rig-a: no room'));
 
-        await expect(instanceService.requestRestartAll(TEST_ACTOR_ID)).resolves.toEqual({
+        await expect(instanceService.requestRestartAll(TEST_USER_ACTOR)).resolves.toEqual({
           restarting: 1,
           refused: [{ deploymentId: 2, deploymentName: 'too-big', problem: 'rig-a: no room' }],
         });
@@ -846,8 +849,11 @@ describe('InstanceService', () => {
 
         const requested = vi.spyOn(instanceService, 'requestRestart').mockResolvedValue(false);
 
-        await expect(instanceService.requestRestartAll(TEST_ACTOR_ID)).resolves.toEqual({ restarting: 0, refused: [] });
-        expect(requested).toHaveBeenCalledExactlyOnceWith(1, TEST_ACTOR_ID);
+        await expect(instanceService.requestRestartAll(TEST_USER_ACTOR)).resolves.toEqual({
+          restarting: 0,
+          refused: [],
+        });
+        expect(requested).toHaveBeenCalledExactlyOnceWith(1, TEST_USER_ACTOR);
       });
     });
 

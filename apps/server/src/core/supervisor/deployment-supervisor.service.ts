@@ -7,6 +7,7 @@ import { Deployment } from '../deployment/entities/deployment.entity';
 import { Instance } from '../instance/entities/instance.entity';
 
 import { DeploymentService, ILaunchFailureCount } from '../deployment/deployment.service';
+import { IEventActor } from '../event/event.service';
 import { INodePlacement, IPlannedEviction } from '../instance/instance-launch.service';
 import { InstanceService, IRoomOutcome, IStartOutcome } from '../instance/instance.service';
 import { FitRefusal } from '../ledger/vram-ledger.service';
@@ -148,19 +149,19 @@ export class DeploymentSupervisorService implements OnModuleInit, OnModuleDestro
   }
 
   /** Evicts only where the operator confirmed it, so a scripted or older caller never evicts by surprise. */
-  startByHand(deploymentId: number, actorId: number, confirmEviction: boolean): Promise<IStartOutcome> {
+  startByHand(deploymentId: number, actor: IEventActor, confirmEviction: boolean): Promise<IStartOutcome> {
     return this.instanceService.start(
       deploymentId,
-      actorId,
+      actor,
       confirmEviction ? (deployment, refused, started) => this.makeRoom(deployment, refused, started) : null
     );
   }
 
   /** Drops the mark first, since the retry it asks for would start again what this stops. */
-  stopByHand(deploymentId: number, actorId: number): Promise<void> {
+  stopByHand(deploymentId: number, actor: IEventActor): Promise<void> {
     this.dropMark(deploymentId);
 
-    return this.instanceService.stop(deploymentId, actorId);
+    return this.instanceService.stop(deploymentId, actor);
   }
 
   async planEvictions(deployment: Deployment, placement: INodePlacement): Promise<IPlannedEviction[] | null> {

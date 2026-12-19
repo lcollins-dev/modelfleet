@@ -9,7 +9,6 @@ import {
   PORT_LABEL,
   PROBE_LABEL,
   readAdoption,
-  readBackend,
   readInstanceKey,
   readRevision,
   REVISION_LABEL,
@@ -34,7 +33,6 @@ const labelled = (overrides: Record<string, string> = {}) => ({
 describe('instance labels', () => {
   it('reads back what it wrote, so a restarted agent supervises from the container alone', () => {
     expect(readInstanceKey(labelled())).toBe(TEST_INSTANCE_KEY);
-    expect(readBackend(labelled())).toBe(BackendId.LLAMA_CPP);
     expect(readRevision(labelled())).toBe(2);
     expect(readAdoption(labelled())).toEqual({
       probe: ADOPTION.probe,
@@ -49,10 +47,6 @@ describe('instance labels', () => {
 
   it('reads no key from a label that is not a uuid, which observed state could never carry', () => {
     expect(readInstanceKey(labelled({ [INSTANCE_LABEL]: 'someone-elses-container' }))).toBeNull();
-  });
-
-  it('reads no backend from a label naming one this agent does not know', () => {
-    expect(readBackend(labelled({ [BACKEND_LABEL]: 'sglang' }))).toBeNull();
   });
 
   it('reads revision zero where the label is absent or unreadable', () => {

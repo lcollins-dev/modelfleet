@@ -7,6 +7,11 @@ import { EventDetailMap, EventPartyType, EventSeverity, EventType } from '@libs/
 
 import { Event } from './entities/event.entity';
 
+export interface IEventActor {
+  actorType: EventPartyType.USER | EventPartyType.API_KEY;
+  actorId: string;
+}
+
 export interface IRecordEventOptions<T extends EventType> {
   actorType?: EventPartyType;
   actorId?: string;
@@ -19,6 +24,7 @@ export interface IRecordEventOptions<T extends EventType> {
 
 export interface IEventCriteria {
   type?: EventType[];
+  excludeType?: EventType[];
   severity?: EventSeverity[];
   actorType?: EventPartyType;
   actorId?: string;
@@ -65,6 +71,10 @@ export class EventService {
 
     if (criteria.type !== undefined) {
       queryBuilder.andWhere('event.type IN (:...type)', { type: criteria.type });
+    }
+
+    if (criteria.excludeType !== undefined) {
+      queryBuilder.andWhere('event.type NOT IN (:...excludeType)', { excludeType: criteria.excludeType });
     }
 
     if (criteria.severity !== undefined) {

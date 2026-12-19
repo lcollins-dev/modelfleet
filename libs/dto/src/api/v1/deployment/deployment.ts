@@ -30,6 +30,9 @@ export const ListDeploymentDto = z.object({
 
   enabled: z.boolean(),
 
+  /** False where the deployment names no node to run on, so it cannot start. */
+  placed: z.boolean(),
+
   createdDate: timestamp(),
 });
 export type ListDeploymentDto = z.infer<typeof ListDeploymentDto>;

@@ -1,7 +1,7 @@
 import { BackendFieldType, CONFIGURATION_SCHEMA_VERSION, BackendDeclaration, extraFlagsField } from '../configuration';
 import { ModelFormat, ModelType } from '../model';
 
-/** Builds a declaration covering every field type, for exercising the schema and the validator. */
+/** Builds a declaration covering every field type but environment, for exercising the schema and the validator. */
 export const buildDeclaration = (overrides: Partial<BackendDeclaration> = {}): BackendDeclaration => ({
   schemaVersion: CONFIGURATION_SCHEMA_VERSION,
   formats: [ModelFormat.GGUF],
@@ -75,7 +75,7 @@ export const buildDeclaration = (overrides: Partial<BackendDeclaration> = {}): B
       type: BackendFieldType.MODEL_REFERENCE,
       modelType: ModelType.PROJECTOR,
     },
-    extraFlagsField('advanced'),
+    extraFlagsField({ group: 'advanced' }),
   ],
 
   ...overrides,

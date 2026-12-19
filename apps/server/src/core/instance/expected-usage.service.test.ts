@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BackendId, GIB, IInstancePins, ModelType } from '@libs/backends';
+import { BackendId, GIB, IInstancePins, ModelType, ProjectorModality } from '@libs/backends';
 import { EstimateInputSource, fractionOfDevices, IVramEstimate, IVramEstimateInput } from '@libs/backends/runtime';
 import { ExpectedUsageSource } from '@libs/dto';
 
@@ -113,8 +113,8 @@ describe('ExpectedUsageService', () => {
     const one = await expectedFor();
     const two = await expectedFor(buildDeployment(), { cpu: false, gpus: ['GPU-a', 'GPU-b'] });
 
-    // Each card: a 384 MiB runtime, 128 MiB of activations, and an 8 MiB mask held four times once pipelined.
-    expect(one.known && two.known && two.bytes - one.bytes).toBe(2 * (384 + 128 + 32) * MIB - (384 + 128 + 8) * MIB);
+    // Each card: a 566 MiB runtime, 128 MiB of activations, and an 8 MiB mask held four times once pipelined.
+    expect(one.known && two.known && two.bytes - one.bytes).toBe(2 * (566 + 128 + 32) * MIB - (566 + 128 + 8) * MIB);
   });
 
   it('leaves out the tensors the configuration keeps in host memory, and says how much', async () => {
@@ -253,7 +253,27 @@ describe('ExpectedUsageService', () => {
     });
   });
 
-  it("counts a projector's bytes in the estimate", async () => {
+  it('hands the estimate what a projector does, so one that speaks takes more than one that hears', async () => {
+    const projector = (modalities: ProjectorModality[]): IResolvedModelReference => ({
+      field: 'mmproj',
+      fingerprint: 'f'.repeat(64),
+      label: 'Projector',
+      modelType: ModelType.PROJECTOR,
+      model: buildModel({ type: ModelType.PROJECTOR, modalities }),
+    });
+
+    references = [projector([ProjectorModality.AUDIO])];
+
+    const hearing = await expectedFor();
+
+    references = [projector([ProjectorModality.AUDIO, ProjectorModality.SPEECH])];
+
+    const speaking = await expectedFor();
+
+    expect(speaking.known && hearing.known && speaking.bytes - hearing.bytes).toBeGreaterThan(0);
+  });
+
+  it("counts a projector's bytes and its type's compute buffer in the estimate", async () => {
     const without = await expectedFor();
 
     references = [
@@ -262,19 +282,23 @@ describe('ExpectedUsageService', () => {
         fingerprint: 'b'.repeat(64),
         label: 'Projector',
         modelType: buildModel().type,
-        model: buildModel({ sizeBytes: 800 * MIB }),
+        model: buildModel({
+          sizeBytes: 800 * MIB,
+          ggufMetadata: { ...OFFLOADED_EXPERTS, architecture: 'clip', projectorTypes: ['gemma3'], tensors: null },
+        }),
       },
     ];
 
     const projected = await expectedFor();
 
-    expect(without.known && projected.known && projected.bytes - without.bytes).toBe(800 * MIB);
+    expect(without.known && projected.known && projected.bytes - without.bytes).toBe((800 + 122) * MIB);
   });
 
   describe('a draft model', () => {
     const DRAFT_BYTES = 8_000_000_000;
 
-    const DRAFT_TOTAL_BYTES = DRAFT_BYTES + 33_554_432 + 75_497_472;
+    /** Its file and KV cache. On one card it computes in the target's compute buffers, which are larger. */
+    const DRAFT_TOTAL_BYTES = DRAFT_BYTES + 33_554_432;
 
     beforeEach(() => {
       references = [
@@ -302,7 +326,7 @@ describe('ExpectedUsageService', () => {
       ];
     });
 
-    it('adds its file, context and KV from its own metadata to the estimate', async () => {
+    it('adds its file and KV from its own metadata to the estimate', async () => {
       const drafted = await expectedFor();
 
       references = [];

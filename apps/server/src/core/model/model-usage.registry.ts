@@ -8,6 +8,9 @@ export interface IModelUsage {
 
 export interface IModelUsageSource {
   findModelUsage(modelId: number): Promise<IModelUsage[]>;
+
+  /** Called inside the write that changed the model's tasks, so anything derived from them catches up. */
+  onModelTasksChanged?(modelId: number): Promise<void>;
 }
 
 /**
@@ -26,5 +29,9 @@ export class ModelUsageRegistry {
     const found = await Promise.all(this.sources.map(source => source.findModelUsage(modelId)));
 
     return found.flat();
+  }
+
+  async tasksChanged(modelId: number): Promise<void> {
+    await Promise.all(this.sources.map(source => source.onModelTasksChanged?.(modelId) ?? Promise.resolve()));
   }
 }

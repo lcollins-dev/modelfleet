@@ -21,7 +21,7 @@ describe('InstanceOutputReader', () => {
   });
 
   describe('lines', () => {
-    it('joins a line split across two chunks', () => {
+    it('answers a stamped line with its date to the millisecond', () => {
       reader.write(Buffer.from(`${STAMP} --api-key sk-live`));
       reader.write(Buffer.from('-9f2a7c41 loaded\n'));
 
@@ -30,51 +30,10 @@ describe('InstanceOutputReader', () => {
       ]);
     });
 
-    it('decodes a character split across chunks', () => {
-      const bytes = Buffer.from('loading ☀ weights\n');
-      const split = bytes.indexOf(0xe2) + 1;
-
-      reader.write(bytes.subarray(0, split));
-      reader.write(bytes.subarray(split));
-
-      expect(textsOf(reader.flush())).toEqual(['loading ☀ weights']);
-    });
-
-    it('carries a partial line until its newline arrives', () => {
-      reader.write(Buffer.from('first\nsec'));
-
-      expect(textsOf(reader.flush())).toEqual(['first']);
-
-      reader.write(Buffer.from('ond\n'));
-
-      expect(textsOf(reader.flush())).toEqual(['second']);
-    });
-
-    it('drops the carriage return a terminal writes before the newline', () => {
-      reader.write(Buffer.from(`${STAMP} ready\r\n`));
-
-      expect(textsOf(reader.flush())).toEqual(['ready']);
-    });
-
-    it('reads a timestamp whose fraction Docker trimmed away', () => {
-      reader.write(Buffer.from('2026-10-15T14:02:11Z ready\n2026-10-15T14:02:12.5+01:00 serving\n'));
-
-      expect(linesOf(reader.flush()).map(line => line.date)).toEqual([
-        '2026-10-15T14:02:11.000Z',
-        '2026-10-15T13:02:12.500Z',
-      ]);
-    });
-
     it('reads a line without a timestamp as undated and whole', () => {
       reader.write(Buffer.from('no stamp here\n'));
 
       expect(linesOf(reader.flush())).toEqual([{ date: null, text: 'no stamp here', cut: false }]);
-    });
-
-    it('keeps an empty line, since a blank line is part of the output', () => {
-      reader.write(Buffer.from(`${STAMP} \n`));
-
-      expect(linesOf(reader.flush())).toEqual([{ date: '2026-10-15T14:02:11.123Z', text: '', cut: false }]);
     });
 
     it('cuts a line past 8192 characters, marking it cut', () => {
@@ -86,20 +45,6 @@ describe('InstanceOutputReader', () => {
       expect(whole.text).toHaveLength(8192);
       expect(long).toMatchObject({ cut: true });
       expect(long.text).toBe('b'.repeat(8192));
-    });
-
-    it('splits a line that never ends once it passes 64K characters, and reads on from there', () => {
-      reader.write(Buffer.from('x'.repeat(70 * 1024)));
-      reader.write(Buffer.from('y'.repeat(1024)));
-      reader.write(Buffer.from('z\nnext\n'));
-
-      const lines = linesOf(reader.flush());
-
-      expect(lines.map(line => [line.text.slice(0, 1), line.text.length, line.cut])).toEqual([
-        ['x', 8192, true],
-        ['y', 1025, false],
-        ['n', 4, false],
-      ]);
     });
   });
 

@@ -13,16 +13,19 @@ import { ShardReader } from '../shard-reader';
 import { IDirectoryTree } from '../types/directory-tree';
 import { IFormatRead, IModelFormatReader, IModelGap, IModelGrouping, IModelSet } from '../types/format-reader';
 import { IModelFile } from '../types/model-file';
-import { GgufHeaderParserService, GgufHeaderResult, IGgufHeader, IGgufTensor } from './gguf-header-parser.service';
+import {
+  GgufHeaderParserService,
+  GgufHeaderResult,
+  IGgufHeader,
+  IGgufTensor,
+  PROJECTOR_ARCHITECTURE,
+} from './gguf-header-parser.service';
 
 interface IShardTensor extends IGgufTensor {
   shard: number;
 }
 
 export const GGUF_SUFFIX = '.gguf';
-
-/** `general.architecture` on a multimodal projector, whatever model the file is named after. */
-const PROJECTOR_ARCHITECTURE = 'clip';
 
 /** `gemma4-assistant` shares the target model's cache when it loads, so it cannot run on its own. */
 const DRAFT_ARCHITECTURES: ReadonlySet<string> = new Set(['dflash', 'eagle3', 'gemma4-assistant']);

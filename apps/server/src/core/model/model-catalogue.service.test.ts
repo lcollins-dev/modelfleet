@@ -20,6 +20,7 @@ import { EventService } from '@/core/event/event.service';
 import { ModelCatalogueService } from '@/core/model/model-catalogue.service';
 import { NodeService } from '@/core/node/node.service';
 
+import { ModelUsageRegistry } from '@/core/model/model-usage.registry';
 import { buildAvailability, buildModel, TEST_FINGERPRINT, TEST_MODEL_ID } from '@/test/model.factory';
 import { TEST_NODE_ID as NODE_ID } from '@/test/node.factory';
 
@@ -90,6 +91,7 @@ describe('ModelCatalogueService', () => {
     delete: ReturnType<typeof vi.fn>;
   };
   let eventService: { recordEvent: ReturnType<typeof vi.fn> };
+  let modelUsageRegistry: { tasksChanged: ReturnType<typeof vi.fn> };
   let modelCatalogueService: ModelCatalogueService;
 
   beforeEach(async () => {
@@ -114,11 +116,13 @@ describe('ModelCatalogueService', () => {
     };
 
     eventService = { recordEvent: vi.fn().mockResolvedValue(undefined) };
+    modelUsageRegistry = { tasksChanged: vi.fn().mockResolvedValue(undefined) };
 
     const moduleRef = await Test.createTestingModule({
       providers: [
         ModelCatalogueService,
         { provide: EventService, useValue: eventService },
+        { provide: ModelUsageRegistry, useValue: modelUsageRegistry },
         { provide: NodeService, useValue: { findNames: vi.fn().mockResolvedValue(new Map([[NODE_ID, 'rig-01']])) } },
         { provide: getRepositoryToken(Model), useValue: modelRepository },
         { provide: getRepositoryToken(Availability), useValue: availabilityRepository },
@@ -427,6 +431,19 @@ describe('ModelCatalogueService', () => {
         expect.objectContaining({ detectedTasks: [ModelTask.EMBEDDING] })
       );
       expect(modelRepository.update.mock.calls[0][1]).not.toHaveProperty('assignedTasks');
+      expect(modelUsageRegistry.tasksChanged).not.toHaveBeenCalled();
+    });
+
+    it('tells what uses the model where a rescan changes the tasks it is served by', async () => {
+      modelRepository.find.mockResolvedValue([buildModel({ detectedTasks: [ModelTask.CHAT] })]);
+
+      await modelCatalogueService.mergeInventory(
+        NODE_ID,
+        inventory([entry({ tasks: [ModelTask.EMBEDDING] })]),
+        CONFIRMED_DATE
+      );
+
+      expect(modelUsageRegistry.tasksChanged).toHaveBeenCalledWith(TEST_MODEL_ID);
     });
   });
 

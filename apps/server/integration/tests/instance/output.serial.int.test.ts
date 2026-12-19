@@ -1,6 +1,5 @@
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
-import { IncomingMessage, Server, ServerResponse, createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -11,7 +10,6 @@ import {
   AgentMessageType,
   InstanceState,
   PROTOCOL_VERSION,
-  RELAY_TAIL_COMPLETE_HEADER,
   encodeAgentMessage,
 } from '@libs/agent-protocol';
 import { BackendId } from '@libs/backends';
@@ -24,46 +22,8 @@ import { createTestUser } from '../../factories/user.factory';
 import { bootstrapApp } from '../../setup';
 import { authHeaders } from '../../utils/auth';
 import { dbQuery } from '../../utils/db';
+import { FakeLogsRelay, RELAY_TOKEN } from '../../utils/fake-logs-relay';
 import { openSse } from '../../utils/sse';
-
-const RELAY_TOKEN = 'a-relay-token-long-enough-for-the-schema';
-
-/** Plays the node agent's relay serving one instance's output: the tail, then the end of the container. */
-class FakeLogsRelay {
-  readonly urls: string[] = [];
-
-  private readonly server: Server;
-
-  constructor(private readonly output: string) {
-    this.server = createServer((incoming: IncomingMessage, response: ServerResponse) => {
-      this.urls.push(incoming.url ?? '');
-
-      if (incoming.headers.authorization !== `Bearer ${RELAY_TOKEN}`) {
-        response.writeHead(401).end();
-
-        return;
-      }
-
-      response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', [RELAY_TAIL_COMPLETE_HEADER]: 'true' });
-      response.end(this.output);
-    });
-  }
-
-  get url(): string {
-    return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
-  }
-
-  listen(): Promise<void> {
-    return new Promise(resolve => this.server.listen(0, resolve));
-  }
-
-  close(): Promise<void> {
-    return new Promise(resolve => {
-      this.server.closeAllConnections();
-      this.server.close(() => resolve());
-    });
-  }
-}
 
 describe('Instance output (integration, serial)', () => {
   let app: NestExpressApplication;
@@ -78,12 +38,12 @@ describe('Instance output (integration, serial)', () => {
   const outputPath = (key: string, inDeployment = deploymentId) =>
     `/api/v1/admin/deployment/${inDeployment}/instance/${key}/output/stream`;
 
-  const deploymentBody = (modelId: number) => ({
+  const deploymentBody = (modelId: number, nodeId: number) => ({
     name: `chat-${randomUUID()}`,
     modelId,
     backend: BackendId.LLAMA_CPP,
     activationPolicy: ActivationPolicy.ON_DEMAND,
-    document: 'image: ghcr.io/ggml-org/llama.cpp:server\n',
+    document: `image: ghcr.io/ggml-org/llama.cpp:server\nplacement:\n  nodeIds:\n    - ${nodeId}\n`,
   });
 
   beforeAll(async () => {
@@ -131,10 +91,10 @@ describe('Instance output (integration, serial)', () => {
       [randomUUID().replaceAll('-', '').padEnd(64, '0')]
     );
 
-    const deployment = await createDeployment(app, adminToken, deploymentBody(models[0].id)).expect(201);
+    const deployment = await createDeployment(app, adminToken, deploymentBody(models[0].id, node.body.id)).expect(201);
     deploymentId = deployment.body.id;
 
-    const other = await createDeployment(app, adminToken, deploymentBody(models[0].id)).expect(201);
+    const other = await createDeployment(app, adminToken, deploymentBody(models[0].id, node.body.id)).expect(201);
     otherDeploymentId = other.body.id;
 
     instanceKey = randomUUID();

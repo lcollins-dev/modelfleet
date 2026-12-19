@@ -44,7 +44,11 @@ export class ApiKeyAdminService {
 
   /** The token is in this response and in no other, so nothing downstream can read it back. */
   async createApiKey(createApiKeyRequest: CreateApiKeyRequestDto, ownerId: number): Promise<CreateApiKeyResponseDto> {
-    const { apiKey, token } = await this.apiKeyService.issue(createApiKeyRequest.name, ownerId);
+    const { apiKey, token } = await this.apiKeyService.issue(
+      createApiKeyRequest.name,
+      createApiKeyRequest.type,
+      ownerId
+    );
     const ownerNames = await this.apiKeyService.findOwnerNames([apiKey]);
 
     return { apiKey: this.getIListApiKey(apiKey, ownerNames.get(apiKey.userId)), token };
@@ -59,6 +63,7 @@ export class ApiKeyAdminService {
       id: apiKey.id,
       keyId: apiKey.keyId,
       name: apiKey.name,
+      type: apiKey.type,
       ownerId: apiKey.userId,
       ownerName,
       lastUsedDate: apiKey.lastUsedDate ?? null,

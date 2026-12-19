@@ -4,13 +4,14 @@ import { CompanionPath, DesiredInstance, DesiredModel, ModelType } from '@libs/a
 import {
   BackendId,
   definitionFor,
+  FleetKey,
   IInstancePins,
   imageVariantOf,
-  pinsRefusal,
-  PinsRefusal,
+  PlacementAdmission,
+  PlacementScope,
   resolveImage,
 } from '@libs/backends';
-import { ConfigurationDocument, NodeState } from '@libs/dto';
+import { ConfigurationDocument, FleetPlacement, fleetPlacement } from '@libs/dto';
 
 import { Deployment } from '../deployment/entities/deployment.entity';
 import { Instance } from './entities/instance.entity';
@@ -23,27 +24,15 @@ import { ModelService } from '../model/model.service';
 import { NodeService } from '../node/node.service';
 import { IKnownUsage } from './expected-usage.service';
 
-import { IFleetPlacement, placementSchema, splitByOwner } from '../configuration/schema/fleet';
+import { splitByOwner } from '../configuration/schema/fleet';
 import { modelReferenceProblem, IResolvedModelReference, modelTypeLabel } from '../model/model-reference';
-import { servableProblem, stagesProblem } from '../model/servable';
 
-const NO_PLACEMENT_MESSAGE = "Choose one node's CPU or one or more GPUs";
-const NODE_GONE_MESSAGE = 'This deployment is assigned to a node that no longer exists';
-const UNKNOWN_DEVICE_MESSAGE = 'This deployment is assigned to a device that the node has not reported';
-const MODEL_MISSING_MESSAGE = 'The model used by this deployment is not stored on this node';
+const NO_PLACEMENT_MESSAGE = 'No devices are selected for this deployment. Choose devices in the deployment settings';
+const NODE_GONE_MESSAGE = 'A node assigned to this deployment no longer exists';
+const UNKNOWN_DEVICE_MESSAGE = 'A device assigned to this deployment has not been reported by its node';
+const MODEL_MISSING_MESSAGE = "This node does not have the deployment's model";
 const COMPANION_MISSING_MESSAGE = 'This node does not hold';
 const IMAGE_MISSING_MESSAGE = 'Set a container image. This backend has no default image for';
-const PINS_REFUSAL_MESSAGES: Record<PinsRefusal, string> = {
-  [PinsRefusal.SEVERAL_DEVICES]: 'This backend supports only one GPU. Select one GPU on this node',
-  [PinsRefusal.CPU_BESIDE_DEVICES]: "This backend cannot offload to RAM. Select either this node's CPU or its GPUs",
-};
-
-const NODE_UNAVAILABLE_MESSAGES: Record<Exclude<NodeState, NodeState.ONLINE>, string> = {
-  [NodeState.REGISTERED]: 'The agent on this node has not connected yet',
-  [NodeState.OFFLINE]: 'This node is offline',
-  [NodeState.DISABLED]: 'This node is disabled',
-};
-
 const DEFAULT_REPLICAS = 1;
 
 interface IPlacementProblem {
@@ -120,13 +109,13 @@ export class InstanceLaunchService {
 
   /** Per node the placement names, rather than across the fleet. */
   replicasOf(deployment: Deployment): number {
-    const replicas = this.deploymentService.resolveConfiguration(deployment).configuration.replicas;
+    const replicas = this.deploymentService.resolveConfiguration(deployment).configuration[FleetKey.REPLICAS];
 
     return typeof replicas === 'number' && replicas > 0 ? replicas : DEFAULT_REPLICAS;
   }
 
   /** A node's pins all go to one instance, since an instance takes the whole set it is given. */
-  private groupByNode(placement: IFleetPlacement): Map<number, string[]> {
+  private groupByNode(placement: FleetPlacement): Map<number, string[]> {
     const byNode = new Map<number, string[]>();
 
     for (const nodeId of placement.nodeIds ?? []) {
@@ -158,10 +147,12 @@ export class InstanceLaunchService {
       return { problem: `${UNKNOWN_DEVICE_MESSAGE}: ${unknown.join(', ')}` };
     }
 
-    const refusal = pinsRefusal(definitionFor(this.deploymentService.getBackend(deployment)).container, pins);
+    const definition = definitionFor(this.deploymentService.getBackend(deployment));
+    const configuration = this.deploymentService.resolveConfiguration(deployment).configuration;
+    const refusal = new PlacementAdmission(definition).refusal(pins, configuration);
 
     if (refusal !== null) {
-      return { problem: PINS_REFUSAL_MESSAGES[refusal] };
+      return { problem: refusal.message(PlacementScope.THIS_NODE) };
     }
 
     if (image === null) {
@@ -174,7 +165,7 @@ export class InstanceLaunchService {
       return { problem: files.problem, modelMissing: files.modelMissing };
     }
 
-    const notServable = this.notServable(deployment);
+    const notServable = await this.deploymentService.problemOfSaved(deployment);
 
     return notServable === null
       ? { problem: files.problem, modelMissing: files.modelMissing }
@@ -225,18 +216,6 @@ export class InstanceLaunchService {
     return (await this.modelService.findAvailability(modelId, nodeId))?.path ?? null;
   }
 
-  private notServable(deployment: Deployment): string | null {
-    const model = deployment.model;
-
-    if (model === undefined) {
-      this.logger.error({ deploymentId: deployment.id }, 'notServable(): A deployment was read without its model');
-
-      throw new InternalServerErrorException();
-    }
-
-    return servableProblem(model) ?? stagesProblem(model, this.deploymentService.getBackend(deployment));
-  }
-
   /** Needs the deployment's preset and model relations loaded. The node looks nothing up beyond what this carries. */
   async describe(instance: Instance, deployment: Deployment): Promise<DesiredInstance> {
     const halves = splitByOwner(this.deploymentService.resolveConfiguration(deployment).configuration);
@@ -276,12 +255,13 @@ export class InstanceLaunchService {
       headCount: model.ggufMetadata?.headCount ?? null,
       headCountKv: model.ggufMetadata?.headCountKv ?? null,
       contextLength: model.ggufMetadata?.contextLength ?? null,
+      tasks: model.tasks,
     };
   }
 
-  private readPlacement(deployment: Deployment): IFleetPlacement {
+  private readPlacement(deployment: Deployment): FleetPlacement {
     const configuration = this.deploymentService.resolveConfiguration(deployment).configuration;
-    const parsed = placementSchema.safeParse(configuration.placement ?? {});
+    const parsed = fleetPlacement.safeParse(configuration[FleetKey.PLACEMENT] ?? {});
 
     return parsed.success ? parsed.data : {};
   }
@@ -298,9 +278,7 @@ export class InstanceLaunchService {
       return NODE_GONE_MESSAGE;
     }
 
-    const state = this.nodeService.getState(node);
-
-    return state === NodeState.ONLINE ? null : NODE_UNAVAILABLE_MESSAGES[state];
+    return this.nodeService.getUnavailableReason(node);
   }
 
   private async unknownDevices(nodeId: number, devices: string[]): Promise<string[]> {

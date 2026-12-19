@@ -34,6 +34,7 @@ import {
   PlacementPreviewResponseDto,
   PlacementProblemReason,
   StartInstanceResponseDto,
+  EventPartyType,
 } from '@libs/dto';
 
 import { Deployment } from '@/core/deployment/entities/deployment.entity';
@@ -41,6 +42,7 @@ import { Gpu } from '@/core/gpu/entities/gpu.entity';
 import { Instance } from '@/core/instance/entities/instance.entity';
 
 import { DeploymentService } from '@/core/deployment/deployment.service';
+import { IEventActor } from '@/core/event/event.service';
 import { GpuService } from '@/core/gpu/gpu.service';
 import { IKnownUsage } from '@/core/instance/expected-usage.service';
 import { INodePlacement, IPlannedEviction } from '@/core/instance/instance-launch.service';
@@ -200,7 +202,11 @@ export class InstanceAdminService {
     actorId: number,
     confirmEviction: boolean
   ): Promise<StartInstanceResponseDto> {
-    const outcome = await this.deploymentSupervisorService.startByHand(deploymentId, actorId, confirmEviction);
+    const outcome = await this.deploymentSupervisorService.startByHand(
+      deploymentId,
+      this.userActor(actorId),
+      confirmEviction
+    );
 
     const refused = [];
 
@@ -223,7 +229,7 @@ export class InstanceAdminService {
   }
 
   stopDeployment(deploymentId: number, actorId: number): Promise<void> {
-    return this.deploymentSupervisorService.stopByHand(deploymentId, actorId);
+    return this.deploymentSupervisorService.stopByHand(deploymentId, this.userActor(actorId));
   }
 
   private getIDeploymentResidency(deployment: Deployment, instances: Instance[]): DeploymentResidencyDto {
@@ -419,7 +425,7 @@ export class InstanceAdminService {
       restartRequested: instance.restartRequestedDate !== null,
       message: instance.message,
       exitCode: instance.exitCode,
-      startedDate: this.getStartedDate(instance),
+      startedDate: this.nodeStateService.getStartedDate(instance.nodeId, instance.instanceKey),
       reportedDate: instance.reportedDate ?? null,
       createdDate: instance.createdDate,
     };
@@ -447,20 +453,7 @@ export class InstanceAdminService {
     );
   }
 
-  /** Read back from the node's live report, since the row records what it was told rather than a running clock. */
-  private getStartedDate(instance: Instance): Date | null {
-    const observed = this.nodeStateService.getObserved(instance.nodeId);
-
-    if (observed === null) {
-      return null;
-    }
-
-    const report = observed.instances.find(reported => reported.instanceKey === instance.instanceKey);
-
-    if (report === undefined || report.uptimeMs === null) {
-      return null;
-    }
-
-    return new Date(observed.reportedDate.getTime() - report.uptimeMs);
+  private userActor(userId: number): IEventActor {
+    return { actorType: EventPartyType.USER, actorId: `${userId}` };
   }
 }

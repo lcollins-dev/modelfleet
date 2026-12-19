@@ -37,6 +37,10 @@ export class AgentConnectionService {
     return this.agentSessionService.gpuHeadroomFor(nodeId);
   }
 
+  isConnected(nodeId: number): boolean {
+    return this.agentSessionService.get(nodeId) !== undefined;
+  }
+
   /** Dropped where the node holds no session. */
   send<TType extends ServerMessageType>(nodeId: number, type: TType, payload: ServerPayloadMap[TType]): void {
     // Subscribing is what surfaces a dispatch failure; `emit` connects itself.

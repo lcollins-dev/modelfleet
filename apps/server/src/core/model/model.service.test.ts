@@ -16,6 +16,7 @@ import { NodeService } from '@/core/node/node.service';
 
 import { ModelUsageRegistry } from '@/core/model/model-usage.registry';
 import { buildModel, TEST_FINGERPRINT, TEST_MODEL_ID as MODEL_ID } from '@/test/model.factory';
+import { buildNode, TEST_NODE_ID } from '@/test/node.factory';
 
 vi.mock('typeorm-transactional', () => {
   const transactionalDecorator = () => () => undefined;
@@ -23,7 +24,6 @@ vi.mock('typeorm-transactional', () => {
 });
 
 const ACTOR_ID = 7;
-const NODE_ID = 3;
 
 describe('ModelService', () => {
   let modelRepository: {
@@ -35,7 +35,8 @@ describe('ModelService', () => {
     createQueryBuilder: ReturnType<typeof vi.fn>;
   };
   let availabilityRepository: { find: ReturnType<typeof vi.fn> };
-  let agentConnectionService: { send: ReturnType<typeof vi.fn> };
+  let agentConnectionService: { send: ReturnType<typeof vi.fn>; isConnected: ReturnType<typeof vi.fn> };
+  let nodeService: { getOfflineCutoff: ReturnType<typeof vi.fn>; getUnavailableReason: ReturnType<typeof vi.fn> };
   let eventService: { recordEvent: ReturnType<typeof vi.fn> };
   let modelUsageRegistry: ModelUsageRegistry;
   let modelService: ModelService;
@@ -51,7 +52,8 @@ describe('ModelService', () => {
     };
 
     availabilityRepository = { find: vi.fn().mockResolvedValue([]) };
-    agentConnectionService = { send: vi.fn() };
+    agentConnectionService = { send: vi.fn(), isConnected: vi.fn().mockReturnValue(true) };
+    nodeService = { getOfflineCutoff: vi.fn(() => new Date()), getUnavailableReason: vi.fn().mockReturnValue(null) };
     eventService = { recordEvent: vi.fn().mockResolvedValue(undefined) };
     modelUsageRegistry = new ModelUsageRegistry();
 
@@ -61,7 +63,7 @@ describe('ModelService', () => {
         { provide: AgentConnectionService, useValue: agentConnectionService },
         { provide: EventService, useValue: eventService },
         { provide: ModelUsageRegistry, useValue: modelUsageRegistry },
-        { provide: NodeService, useValue: { getOfflineCutoff: vi.fn(() => new Date()) } },
+        { provide: NodeService, useValue: nodeService },
         { provide: getRepositoryToken(Model), useValue: modelRepository },
         { provide: getRepositoryToken(Availability), useValue: availabilityRepository },
       ],
@@ -169,6 +171,25 @@ describe('ModelService', () => {
       );
     });
 
+    it('tells what uses the model where the tasks it is served by change, and not where they stand', async () => {
+      const tasksChanged = vi.fn().mockResolvedValue(undefined);
+
+      modelUsageRegistry.register({ findModelUsage: vi.fn().mockResolvedValue([]), onModelTasksChanged: tasksChanged });
+      modelRepository.findOneBy.mockResolvedValue(buildModel({ detectedTasks: [ModelTask.CHAT] }));
+
+      await modelService.update(MODEL_ID, { tasks: [ModelTask.EMBEDDING] }, ACTOR_ID);
+
+      expect(tasksChanged).toHaveBeenCalledWith(MODEL_ID);
+
+      tasksChanged.mockClear();
+      const tasks = [ModelTask.CHAT, ModelTask.TRANSCRIPTION];
+      modelRepository.findOneBy.mockResolvedValue(buildModel({ detectedTasks: tasks, assignedTasks: tasks }));
+
+      await modelService.update(MODEL_ID, { tasks: [] }, ACTOR_ID);
+
+      expect(tasksChanged).not.toHaveBeenCalled();
+    });
+
     it("clears an admin's tasks on no tasks, returning the model to what its scans read", async () => {
       modelRepository.findOneBy.mockResolvedValue(buildModel({ detectedTasks: [], assignedTasks: [ModelTask.SPEECH] }));
 
@@ -237,10 +258,25 @@ describe('ModelService', () => {
   });
 
   describe('requestScan', () => {
-    it('asks the node to sweep what it is configured with', () => {
-      modelService.requestScan(NODE_ID);
+    it('asks a connected node to sweep what it is configured with', () => {
+      modelService.requestScan(buildNode());
 
-      expect(agentConnectionService.send).toHaveBeenCalledWith(NODE_ID, ServerMessageType.SCAN_MODELS, {});
+      expect(agentConnectionService.send).toHaveBeenCalledWith(TEST_NODE_ID, ServerMessageType.SCAN_MODELS, {});
+    });
+
+    it("refuses with the node's state as the reason ahead of a missing session, sending nothing", () => {
+      nodeService.getUnavailableReason.mockReturnValue('This node is disabled');
+      agentConnectionService.isConnected.mockReturnValue(false);
+
+      expect(() => modelService.requestScan(buildNode())).toThrow(new BadRequestException('This node is disabled'));
+      expect(agentConnectionService.send).not.toHaveBeenCalled();
+    });
+
+    it('refuses a node its heartbeat still counts online but that holds no session, since the message would be dropped', () => {
+      agentConnectionService.isConnected.mockReturnValue(false);
+
+      expect(() => modelService.requestScan(buildNode())).toThrow(new BadRequestException('This node is offline'));
+      expect(agentConnectionService.send).not.toHaveBeenCalled();
     });
   });
 

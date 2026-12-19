@@ -3,7 +3,7 @@ import { Request, Response } from 'express';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BackendOperation, IVoice, VoiceListing, StreamDialect } from '@libs/backends';
-import { BackendError } from '@libs/backends/openai';
+import { OpenAiError } from '@libs/backends/openai';
 
 import { ApiKey } from '@/core/api-key/entities/api-key.entity';
 import { Deployment } from '@/core/deployment/entities/deployment.entity';
@@ -53,7 +53,7 @@ const refusalFrom = async (run: () => Promise<unknown>): Promise<OpenAiHttpExcep
   throw new Error('The request was expected to be refused');
 };
 
-const bodyOf = (error: OpenAiHttpException): BackendError => error.getResponse() as BackendError;
+const bodyOf = (error: OpenAiHttpException): OpenAiError => error.getResponse() as OpenAiError;
 
 describe('AudioService', () => {
   let deploymentResolverService: { resolve: ReturnType<typeof vi.fn>; findServing: ReturnType<typeof vi.fn> };

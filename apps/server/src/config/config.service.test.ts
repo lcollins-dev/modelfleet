@@ -163,4 +163,18 @@ describe('ConfigService', () => {
       expect(new ConfigService().loggable.HUGGINGFACE_TOKEN).toBe('[redacted]');
     });
   });
+
+  describe('secretValues', () => {
+    it('names the secret settings that are set, and no other setting', () => {
+      vi.stubEnv('HUGGINGFACE_TOKEN', TOKEN);
+      vi.stubEnv('EMAIL_SMTP_PASSWORD', '');
+      vi.stubEnv('TYPEORM_HOST', 'db.example.test');
+
+      const values = new ConfigService().secretValues;
+
+      expect(values).toContain(TOKEN);
+      expect(values).not.toContain('');
+      expect(values).not.toContain('db.example.test');
+    });
+  });
 });

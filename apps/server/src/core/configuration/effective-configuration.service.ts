@@ -1,7 +1,15 @@
 import { Injectable } from '@nestjs/common';
 
-import { BackendId, backendField, BackendField, BackendFieldType, BackendDeclaration } from '@libs/backends';
-import { ConfigurationDocument, ConfigurationSource, ConfigurationValue } from '@libs/dto';
+import {
+  BackendId,
+  backendField,
+  BackendField,
+  BackendDeclaration,
+  FIELD_KINDS,
+  FLAG_TARGET,
+  supportsFleetKey,
+} from '@libs/backends';
+import { ConfigurationDocument, ConfigurationSource, ConfigurationValue, configurationValue } from '@libs/dto';
 
 import { ConfigurationValueService } from './configuration-value.service';
 
@@ -32,8 +40,8 @@ export class EffectiveConfigurationService {
   constructor(private readonly configurationValueService: ConfigurationValueService) {}
 
   /**
-   * A key present in the overrides replaces the preset's value whole; a key absent inherits, so `null` stays
-   * usable as a value. Pass an empty preset document for a deployment naming no preset.
+   * A key present in the overrides replaces the preset's value whole, bar a field whose kind merges the two; a key
+   * absent inherits, so `null` stays usable as a value. Pass an empty preset document for a deployment naming no preset.
    */
   resolve(
     backend: BackendId,
@@ -54,9 +62,32 @@ export class EffectiveConfigurationService {
     };
   }
 
-  /** The override keys `from` models and `to` does not. A key neither models is an escape hatch and stays. */
+  /**
+   * The override keys `from` models and `to` does not, and the shared settings `from` supports and `to` does not. A
+   * key neither models is an escape hatch and stays.
+   */
   orphanedKeys(from: BackendDeclaration, to: BackendDeclaration, overrides: ConfigurationDocument): string[] {
-    return Object.keys(overrides).filter(key => this.isModelled(from, key) && !this.isModelled(to, key));
+    return Object.keys(overrides).filter(
+      key =>
+        (this.isModelled(from, key) && !this.isModelled(to, key)) ||
+        (supportsFleetKey(from, key) && !supportsFleetKey(to, key))
+    );
+  }
+
+  inheritsChange(
+    declaration: BackendDeclaration,
+    key: string,
+    change: { before: ConfigurationDocument; after: ConfigurationDocument },
+    overrides: ConfigurationDocument
+  ): boolean {
+    if (!Object.hasOwn(overrides, key)) {
+      return true;
+    }
+
+    const before = this.overlay(declaration, key, change.before[key], overrides[key]);
+    const after = this.overlay(declaration, key, change.after[key], overrides[key]);
+
+    return !this.configurationValueService.isEqual(before, after);
   }
 
   /**
@@ -75,14 +106,8 @@ export class EffectiveConfigurationService {
 
     return declaration.fields
       .filter(field => field.default !== undefined && !held.has(field.name))
-      .filter(field => !this.passesNothing(field))
+      .filter(field => !FLAG_TARGET.writesNothing(field, field.default))
       .map(field => field.name);
-  }
-
-  /** A boolean passes its flag only when true, so one defaulting to false with no off flag reaches the backend as
-   * nothing. */
-  private passesNothing(field: BackendField): boolean {
-    return field.type === BackendFieldType.BOOLEAN && field.default === false && field.offFlag === undefined;
   }
 
   private entryFor(
@@ -98,9 +123,12 @@ export class EffectiveConfigurationService {
       return this.declaredEntry(declaration, key);
     }
 
+    // An inherited value overlays nothing, so the environment drops the variables a preset unsets.
     const entry: IEffectiveConfigurationEntry = {
       key,
-      value: overridden ? overrides[key] : preset[key],
+      value: overridden
+        ? this.overlay(declaration, key, preset[key], overrides[key])
+        : this.overlay(declaration, key, undefined, preset[key]),
       source: overridden ? ConfigurationSource.DEPLOYMENT : ConfigurationSource.PRESET,
       modelled: this.isModelled(declaration, key),
     };
@@ -110,6 +138,18 @@ export class EffectiveConfigurationService {
     }
 
     return entry;
+  }
+
+  /** The kind merges values the dto already holds, so its result parses back without loss. */
+  private overlay(
+    declaration: BackendDeclaration,
+    key: string,
+    inherited: ConfigurationValue | undefined,
+    own: ConfigurationValue
+  ): ConfigurationValue {
+    const field = backendField(declaration, key);
+
+    return field === undefined ? own : configurationValue.parse(FIELD_KINDS.of(field).overlay(inherited, own));
   }
 
   private declaredEntry(declaration: BackendDeclaration, key: string): IEffectiveConfigurationEntry {

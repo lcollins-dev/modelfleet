@@ -2,9 +2,9 @@ import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ModelFormat, ModelType } from '@libs/agent-protocol';
+import { ModelFormat, ModelTask, ModelType } from '@libs/agent-protocol';
 import { BackendId, definitionFor } from '@libs/backends';
-import { ConfigurationDocument, ConfigurationSource, NodeState } from '@libs/dto';
+import { ConfigurationDocument, ConfigurationSource } from '@libs/dto';
 
 import { Availability } from '@/core/model/entities/availability.entity';
 import { Model } from '@/core/model/entities/model.entity';
@@ -68,6 +68,7 @@ describe('InstanceLaunchService', () => {
   let deploymentService: {
     findWithThrow: ReturnType<typeof vi.fn>;
     getBackend: ReturnType<typeof vi.fn>;
+    problemOfSaved: ReturnType<typeof vi.fn>;
     resolveConfiguration: ReturnType<typeof vi.fn>;
   };
   let gpuService: { findByNodeId: ReturnType<typeof vi.fn> };
@@ -78,7 +79,7 @@ describe('InstanceLaunchService', () => {
   let nodeService: {
     find: ReturnType<typeof vi.fn>;
     findWithThrow: ReturnType<typeof vi.fn>;
-    getState: ReturnType<typeof vi.fn>;
+    getUnavailableReason: ReturnType<typeof vi.fn>;
   };
   let instanceLaunchService: InstanceLaunchService;
 
@@ -89,6 +90,7 @@ describe('InstanceLaunchService', () => {
     deploymentService = {
       findWithThrow: vi.fn(),
       getBackend: vi.fn().mockReturnValue(BackendId.LLAMA_CPP),
+      problemOfSaved: vi.fn().mockResolvedValue(null),
       resolveConfiguration: vi
         .fn()
         .mockReturnValue(effective(pinnedTo({ nodeId: TEST_NODE_ID, deviceKey: TEST_DEVICE_KEY }))),
@@ -103,7 +105,7 @@ describe('InstanceLaunchService', () => {
     nodeService = {
       find: vi.fn().mockResolvedValue(buildNode()),
       findWithThrow: vi.fn().mockResolvedValue(buildNode()),
-      getState: vi.fn().mockReturnValue(NodeState.ONLINE),
+      getUnavailableReason: vi.fn().mockReturnValue(null),
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -132,7 +134,11 @@ describe('InstanceLaunchService', () => {
     it('refuses a deployment that names no placement at all', async () => {
       deploymentService.resolveConfiguration.mockReturnValue(effective({ image: 'llama:latest' }));
 
-      await expect(instanceLaunchService.resolvePlacements(buildDeployment())).rejects.toThrow(BadRequestException);
+      await expect(instanceLaunchService.resolvePlacements(buildDeployment())).rejects.toThrow(
+        new BadRequestException(
+          'No devices are selected for this deployment. Choose devices in the deployment settings'
+        )
+      );
     });
 
     it('places an instance pinning no device on the node it names, taking no devices', async () => {
@@ -223,7 +229,7 @@ describe('InstanceLaunchService', () => {
       const placements = await instanceLaunchService.resolvePlacements(buildDeployment());
 
       expect(placements.map(placement => placement.problem)).toEqual([
-        'This backend supports only one GPU. Select one GPU on this node',
+        'This backend supports only one GPU per node. Select a single GPU on this node',
         null,
       ]);
     });
@@ -240,8 +246,22 @@ describe('InstanceLaunchService', () => {
       const placements = await instanceLaunchService.resolvePlacements(buildDeployment());
 
       expect(placements[0].problem).toBe(
-        "This backend cannot offload to RAM. Select either this node's CPU or its GPUs"
+        'This backend cannot offload to RAM. Select either the CPU or the GPUs on this node'
       );
+    });
+
+    it('carries a node whose pinned cards the pipeline stages a preset set since do not divide', async () => {
+      deploymentService.getBackend.mockReturnValue(BackendId.VLLM);
+      deploymentService.resolveConfiguration.mockReturnValue(
+        effective({
+          pipelineParallelSize: 2,
+          placement: { gpus: [{ nodeId: TEST_NODE_ID, deviceKey: TEST_DEVICE_KEY }] },
+        })
+      );
+
+      const placements = await instanceLaunchService.resolvePlacements(buildDeployment());
+
+      expect(placements[0].problem).toBe('Pipeline stages must divide the number of GPUs selected on this node');
     });
 
     it('carries a CPU node beside a pinned one, which are two instances rather than a conflict', async () => {
@@ -284,7 +304,7 @@ describe('InstanceLaunchService', () => {
       const placements = await instanceLaunchService.resolvePlacements(buildDeployment());
 
       expect(placements[0].problem).toBeNull();
-      expect(placements[1].problem).toMatch(/is not stored on this node/);
+      expect(placements[1].problem).toMatch(/This node does not have the deployment's model/);
     });
 
     it('carries a device the node has never reported', async () => {
@@ -295,28 +315,12 @@ describe('InstanceLaunchService', () => {
       expect(placement.problem).toContain(TEST_DEVICE_KEY);
     });
 
-    it('carries a node whose agent has never made contact', async () => {
-      nodeService.getState.mockReturnValue(NodeState.REGISTERED);
+    it('carries the reason a node can take no work, since nothing would create the container', async () => {
+      nodeService.getUnavailableReason.mockReturnValue('This node is offline');
 
       const [placement] = await instanceLaunchService.resolvePlacements(buildDeployment());
 
-      expect(placement.problem).toMatch(/has not connected yet/);
-    });
-
-    it('carries a node that is offline, since nothing would create the container', async () => {
-      nodeService.getState.mockReturnValue(NodeState.OFFLINE);
-
-      const [placement] = await instanceLaunchService.resolvePlacements(buildDeployment());
-
-      expect(placement.problem).toMatch(/is offline/);
-    });
-
-    it('carries a node that is disabled', async () => {
-      nodeService.getState.mockReturnValue(NodeState.DISABLED);
-
-      const [placement] = await instanceLaunchService.resolvePlacements(buildDeployment());
-
-      expect(placement.problem).toMatch(/is disabled/);
+      expect(placement.problem).toBe('This node is offline');
     });
 
     it('carries a node that has been deleted, rather than refusing every other node with it', async () => {
@@ -332,29 +336,16 @@ describe('InstanceLaunchService', () => {
 
       const [placement] = await instanceLaunchService.resolvePlacements(buildDeployment());
 
-      expect(placement.problem).toMatch(/is not stored on this node/);
+      expect(placement.problem).toMatch(/This node does not have the deployment's model/);
       expect(placement.modelMissing).toBe(true);
     });
 
-    it('carries a deployment whose file a later scan re-typed, which no write guard can catch', async () => {
-      const deployment = buildDeployment({ model: buildModel({ type: ModelType.PROJECTOR }) });
+    it('carries the problem a rescan or a task change since the save gave the deployment, on every node', async () => {
+      deploymentService.problemOfSaved.mockResolvedValue('Qwen3-8B has the chat and embedding tasks.');
 
-      const [placement] = await instanceLaunchService.resolvePlacements(deployment);
+      const [placement] = await instanceLaunchService.resolvePlacements(buildDeployment());
 
-      expect(placement.problem).toMatch(/multimodal projector/);
-    });
-
-    it('carries a deployment whose model a rescan gave an architecture with no stages listed', async () => {
-      const model = buildModel({
-        format: ModelFormat.SAFETENSORS,
-        safetensorsMetadata: { dtype: 'BF16', tensorCount: 1, parameterCount: 1, architecture: 'qwen2_5_omni' },
-      });
-
-      deploymentService.getBackend.mockReturnValue(BackendId.VLLM_OMNI);
-
-      const [placement] = await instanceLaunchService.resolvePlacements(buildDeployment({ model }));
-
-      expect(placement.problem).toMatch(/qwen2_5_omni architecture/);
+      expect(placement.problem).toBe('Qwen3-8B has the chat and embedding tasks.');
     });
 
     it('carries a node holding the model but not the projector, naming the file it is short of', async () => {
@@ -566,7 +557,16 @@ describe('InstanceLaunchService', () => {
         headCount: 32,
         headCountKv: 8,
         contextLength: 8192,
+        tasks: [],
       });
+    });
+
+    it("carries the model's tasks, an admin's over the scan's, which pick the engine a backend runs", async () => {
+      const model = buildModel({ detectedTasks: [ModelTask.CHAT], assignedTasks: [ModelTask.EMBEDDING] });
+
+      const desired = await instanceLaunchService.describe(buildInstance(), buildDeployment({ model }));
+
+      expect(desired.model.tasks).toEqual([ModelTask.EMBEDDING]);
     });
 
     it("carries a safetensors model's config model type as its architecture, which picks its stages", async () => {

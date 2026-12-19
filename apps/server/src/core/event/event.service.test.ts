@@ -140,6 +140,7 @@ describe('EventService', () => {
       await eventService.findAndCount(
         {
           type: [EventType.USER_SIGNED_IN],
+          excludeType: [EventType.USER_SIGN_IN_FAILED],
           severity: [EventSeverity.INFO],
           actorType: EventPartyType.USER,
           actorId: '7',
@@ -152,7 +153,7 @@ describe('EventService', () => {
         PAGE_SIZE
       );
 
-      expect(queryBuilder.andWhere).toHaveBeenCalledTimes(8);
+      expect(queryBuilder.andWhere).toHaveBeenCalledTimes(9);
     });
 
     it('narrows to what one actor did', async () => {

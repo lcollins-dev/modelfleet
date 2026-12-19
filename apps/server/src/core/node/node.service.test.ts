@@ -216,6 +216,30 @@ describe('NodeService', () => {
     });
   });
 
+  describe('getUnavailableReason', () => {
+    const secondsAgo = (seconds: number): Date => new Date(Date.now() - seconds * 1000);
+
+    it('gives no reason for an online node', () => {
+      expect(nodeService.getUnavailableReason(buildNode({ lastSeenDate: secondsAgo(5) }))).toBeNull();
+    });
+
+    it('says the agent has not connected yet for a node awaiting first contact', () => {
+      expect(nodeService.getUnavailableReason(buildNode())).toBe('The agent on this node has not connected yet');
+    });
+
+    it('says the node is offline once its heartbeat is past the threshold', () => {
+      expect(nodeService.getUnavailableReason(buildNode({ lastSeenDate: secondsAgo(31) }))).toBe(
+        'This node is offline'
+      );
+    });
+
+    it('says the node is disabled however recently it was heard from', () => {
+      const node = buildNode({ enabled: false, lastSeenDate: secondsAgo(1) });
+
+      expect(nodeService.getUnavailableReason(node)).toBe('This node is disabled');
+    });
+  });
+
   describe('findAndCount', () => {
     it('narrows on nothing when no criteria are given', async () => {
       await nodeService.findAndCount({}, 0, PAGE_SIZE);

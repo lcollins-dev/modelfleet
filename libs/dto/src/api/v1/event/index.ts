@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { dateText, enumValue, requestBody, selection, text, timestamp } from '../../../fields';
+import { ApiKeyType } from '../api-key';
 import { ExpectedUsageSource, InstanceChangeReason } from '../instance';
 
 export enum EventType {
@@ -149,7 +150,14 @@ export type EventDetailMap = {
     cards?: string;
   };
   [EventType.INSTANCE_OUTPUT_READ]: { name: string; instanceKey: string; nodeId: number; nodeName: string };
-  [EventType.API_KEY_CREATED]: { name: string; keyId: string; ownerName: string };
+  [EventType.API_KEY_CREATED]: {
+    name: string;
+    keyId: string;
+    ownerName: string;
+
+    /** Absent from events recorded before keys had a type, when every key was an inference key. */
+    type?: ApiKeyType;
+  };
   [EventType.API_KEY_REVOKED]: { name: string; keyId: string; ownerName: string };
   [EventType.DOWNLOAD_REQUESTED]: { repository: string; revision: string; files: number; nodes: string };
   [EventType.DOWNLOAD_SUCCEEDED]: { repository: string; nodeName: string };

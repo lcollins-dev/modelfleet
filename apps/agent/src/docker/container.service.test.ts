@@ -127,11 +127,17 @@ describe('ContainerService', () => {
   });
 
   describe('stopAndRemove', () => {
-    it("stops with the backend's grace period, then removes", async () => {
-      await containerService.stopAndRemove(CONTAINER_ID, 30);
+    it("stops with the container's own grace period, then removes", async () => {
+      await containerService.stopAndRemove(CONTAINER_ID);
 
-      expect(stop).toHaveBeenCalledWith({ t: 30 });
+      expect(stop).toHaveBeenCalledWith({});
       expect(remove).toHaveBeenCalledWith({ force: true });
+    });
+
+    it('stops within the grace period it is given, where it is given one', async () => {
+      await containerService.stopAndRemove(CONTAINER_ID, 0);
+
+      expect(stop).toHaveBeenCalledWith({ t: 0 });
     });
 
     it('removes a container that was already stopped', async () => {

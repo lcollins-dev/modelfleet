@@ -1,6 +1,6 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BackendId } from '@libs/backends';
 import type { DeploymentConfigurationDto } from '@libs/dto';
@@ -58,6 +58,9 @@ const pickView = async (wrapper: EditorWrapper, label: string) => {
     ?.trigger('click');
 };
 
+// Each select scans the document on every window click, so attached editors left mounted slow each later test.
+enableAutoUnmount(afterEach);
+
 describe('MfConfigurationEditor', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -86,20 +89,28 @@ describe('MfConfigurationEditor', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['replicas: 3\n']);
   });
 
-  it('edits the document as YAML', async () => {
+  it('hides a shared setting the backend does not support', () => {
+    const wrapper = render({ backend: BackendId.VLLM, modelValue: '' });
+
+    expect(wrapper.text()).not.toContain('Replicas');
+    expect(wrapper.text()).toContain('Declared VRAM (GiB)');
+  });
+
+  it('edits the document as deployment YAML', async () => {
     const wrapper = render();
 
     await pickView(wrapper, 'YAML');
-    await wrapper.get('textarea').setValue('replicas: 4\n');
+    await wrapper.get('textarea[aria-label="Deployment YAML"]').setValue('replicas: 4\n');
 
     expect(wrapper.emitted('update:modelValue')).toEqual([['replicas: 4\n']]);
   });
 
-  it('stands the form aside for a document that is not a mapping', () => {
-    const wrapper = render({ modelValue: '- not\n- a mapping\n' });
+  it('clears a shared setting when the backend changes to one that does not support it', async () => {
+    const wrapper = render({ modelValue: 'replicas: 2\nidleTimeout: 30m\n' });
 
-    expect(wrapper.text()).toContain('This document contains invalid YAML');
-    expect(wrapper.find('input[role="spinbutton"]').exists()).toBe(false);
+    await wrapper.setProps({ backend: BackendId.VLLM });
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['idleTimeout: 30m\n']);
   });
 
   it('leaves the backend to the details card', () => {

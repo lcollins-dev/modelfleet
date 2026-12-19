@@ -91,6 +91,8 @@ const NOTHING_FOR_THE_ESTIMATE = {
   nextnLayerCount: null,
   compressRatios: null,
   decisionType: null,
+  projectorTypes: null,
+  vocabularySize: null,
 };
 
 const LLAMA = [
@@ -140,12 +142,11 @@ describe('GgufHeaderParserService', () => {
     expect(result.ok && result.header.declaredType).toBe('adapter');
   });
 
-  it('walks past an array to the pairs behind it', () => {
+  it('reads the vocabulary as its length, and walks past it to the pairs behind it', () => {
     const tokens = Buffer.concat([u32(STRING), u64(2), text('<s>'), text('</s>')]);
     const result = parser.parse(gguf([pair('tokenizer.ggml.tokens', ARRAY, tokens), ...LLAMA]));
 
-    expect(result.ok).toBe(true);
-    expect(result.ok && result.header.metadata.architecture).toBe('llama');
+    expect(result.ok && result.header.metadata).toMatchObject({ architecture: 'llama', vocabularySize: 2 });
   });
 
   it('skips a fixed-width array without reading its elements one by one', () => {
@@ -430,6 +431,17 @@ describe('GgufHeaderParserService', () => {
       ]);
     });
 
+    it.each([
+      { type: 'NVFP4', value: 40, sizeBytes: 4608 },
+      { type: 'Q1_0', value: 41, sizeBytes: 1152 },
+      { type: 'Q2_0', value: 42, sizeBytes: 2304 },
+      { type: 'F8_E4M3', value: 43, sizeBytes: 8192 },
+    ])('lists and sizes a $type tensor', ({ type, value, sizeBytes }) => {
+      const tensors = [tensor('blk.0.ffn_down_exps.weight', 8192, value)];
+
+      expect(headerOf(gguf(LLAMA, tensors)).tensors).toMatchObject([{ type, sizeBytes }]);
+    });
+
     it('lists none where a tensor names a type it does not know', () => {
       const tensors = [tensor('blk.0.ffn_down.weight', 8192, Q4_K), tensor('output.weight', 2048, UNNAMED_TYPE)];
 
@@ -508,11 +520,20 @@ describe('GgufHeaderParserService', () => {
       ]);
     });
 
+    it('reads speech where a projector generates audio', () => {
+      expect(headerOf(fixture('mmproj-tinyLFM3-Omni-for-testing-Q2_K')).modalities).toEqual([
+        ProjectorModality.VISION,
+        ProjectorModality.AUDIO,
+        ProjectorModality.SPEECH,
+      ]);
+    });
+
     it('reads a flag set false as no encoder', () => {
       const header = headerOf(
         gguf([
           pair('clip.has_vision_encoder', BOOL, Buffer.from([1])),
           pair('clip.has_audio_encoder', BOOL, Buffer.from([0])),
+          pair('clip.has_gen_audio_encoder', BOOL, Buffer.from([0])),
         ])
       );
 
@@ -521,6 +542,44 @@ describe('GgufHeaderParserService', () => {
 
     it('states none for a model', () => {
       expect(headerOf(fixture('Qwen3-0.6B-Q8_0')).modalities).toEqual([]);
+    });
+  });
+
+  describe('projector types', () => {
+    const typesOf = (pairs: Buffer[]): string[] | null | undefined =>
+      headerOf(gguf([pair('general.architecture', STRING, text('clip')), ...pairs])).metadata.projectorTypes;
+
+    const VISION = pair('clip.has_vision_encoder', BOOL, Buffer.from([1]));
+    const AUDIO = pair('clip.has_audio_encoder', BOOL, Buffer.from([1]));
+
+    it('reads the one a published projector states', () => {
+      expect(headerOf(fixture('mmproj-Qwen3-ASR-0.6B-Q8_0')).metadata.projectorTypes).toEqual(['qwen3a']);
+    });
+
+    it('reads one per encoder', () => {
+      const vision = pair('clip.vision.projector_type', STRING, text('gemma4v'));
+      const audio = pair('clip.audio.projector_type', STRING, text('gemma4a'));
+
+      expect(typesOf([VISION, AUDIO, vision, audio])).toEqual(['gemma4v', 'gemma4a']);
+    });
+
+    it('reads the codec of a projector that speaks beside its encoders', () => {
+      expect(headerOf(fixture('mmproj-tinyLFM3-Omni-for-testing-Q2_K')).metadata.projectorTypes).toEqual([
+        'lfm3vl',
+        'lfm3a',
+        'lfm3a_gen',
+      ]);
+    });
+
+    it('reads a type shared by both encoders once', () => {
+      const shared = pair('clip.projector_type', STRING, text('qwen2.5o'));
+
+      expect(typesOf([VISION, AUDIO, shared])).toEqual(['qwen2.5o']);
+    });
+
+    it('is empty for a projector with no encoder, and null for a model', () => {
+      expect(typesOf([])).toEqual([]);
+      expect(headerOf(fixture('Qwen3-0.6B-Q8_0')).metadata.projectorTypes).toBeNull();
     });
   });
 
@@ -549,12 +608,24 @@ describe('GgufHeaderParserService', () => {
       ]);
     });
 
-    it('reads a reranker as no task, though its architecture is an embedding one', () => {
+    it('reads a reranker as rerank, though its architecture is an embedding one', () => {
       const header = headerOf(
         gguf([pair('general.architecture', STRING, text('bert')), pair('bert.pooling_type', UINT32, u32(4))])
       );
 
-      expect(header.tasks).toEqual([]);
+      expect(header.tasks).toEqual([ModelTask.RERANK]);
+    });
+
+    it('reads a causal reranker as rerank, though it carries a chat template', () => {
+      const header = headerOf(
+        gguf([
+          pair('general.architecture', STRING, text('qwen3')),
+          pair('qwen3.pooling_type', UINT32, u32(4)),
+          pair('tokenizer.chat_template', STRING, text('{{ messages }}')),
+        ])
+      );
+
+      expect(header.tasks).toEqual([ModelTask.RERANK]);
     });
 
     it('passes over a pooling type that is not an embedding one, to the chat template', () => {
@@ -567,6 +638,27 @@ describe('GgufHeaderParserService', () => {
       );
 
       expect(header.tasks).toEqual([ModelTask.CHAT]);
+    });
+
+    it('reads a model carrying a speech template beside its chat template as both', () => {
+      expect(headerOf(fixture('tinyLFM3-Omni-for-testing-Q2_K')).tasks).toEqual([ModelTask.CHAT, ModelTask.SPEECH]);
+    });
+
+    it('reads a model carrying a speech template alone as speech', () => {
+      const header = headerOf(
+        gguf([
+          pair('general.architecture', STRING, text('qwen3')),
+          pair('tokenizer.chat_template.tts', STRING, text('{{ messages }}')),
+        ])
+      );
+
+      expect(header.tasks).toEqual([ModelTask.SPEECH]);
+    });
+
+    it('reads a speech architecture as speech, though it carries no template', () => {
+      expect(headerOf(gguf([pair('general.architecture', STRING, text('qwen3tts'))])).tasks).toEqual([
+        ModelTask.SPEECH,
+      ]);
     });
 
     it('states none where the file says neither', () => {

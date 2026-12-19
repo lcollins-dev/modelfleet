@@ -335,7 +335,7 @@ describe('ModelAdminService', () => {
     it('asks the node to sweep the directories it is configured with', async () => {
       await modelAdminService.scanNodeModels(ONLINE_NODE_ID);
 
-      expect(modelService.requestScan).toHaveBeenCalledWith(ONLINE_NODE_ID);
+      expect(modelService.requestScan).toHaveBeenCalledWith(expect.objectContaining({ id: ONLINE_NODE_ID }));
     });
   });
 });

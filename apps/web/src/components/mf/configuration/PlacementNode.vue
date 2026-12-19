@@ -5,6 +5,7 @@
       :label="props.node.name"
       :checked="nodeChecked"
       :indeterminate="nodeIndeterminate"
+      :disabled="!nodeChecked && !canPinWholeNode(deviceKeys, props.rules)"
       mono
       @update:checked="toggleNode"
     >
@@ -43,7 +44,7 @@
     </div>
 
     <div v-if="open" class="border-t border-divider bg-inset [&>*+*]:border-t [&>*+*]:border-divider">
-      <ui-picker-row label="CPU" :checked="onCpu" nested @update:checked="toggleCpu">
+      <ui-picker-row v-if="props.rules.cpu || onCpu" label="CPU" :checked="onCpu" nested @update:checked="toggleCpu">
         <template #description>{{ cpuSummary }}</template>
       </ui-picker-row>
 
@@ -77,6 +78,7 @@ import { NodeState } from '@libs/dto';
 
 import type { IPinRules, IPinnableNode, IPlacementSelection } from '@/utils/configuration/placement';
 import {
+  canPinWholeNode,
   describePins,
   isCpuPinned,
   isDevicePinned,

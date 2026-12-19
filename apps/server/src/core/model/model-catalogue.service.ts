@@ -13,6 +13,8 @@ import { Model } from './entities/model.entity';
 import { EventService } from '../event/event.service';
 import { NodeService } from '../node/node.service';
 
+import { ModelUsageRegistry } from './model-usage.registry';
+
 const TYPE_NOUNS: Record<ModelType, string> = {
   [ModelType.MODEL]: 'model',
   [ModelType.PROJECTOR]: 'multimodal projector',
@@ -32,6 +34,7 @@ export class ModelCatalogueService {
 
   constructor(
     private readonly eventService: EventService,
+    private readonly modelUsageRegistry: ModelUsageRegistry,
     private readonly nodeService: NodeService,
     @InjectRepository(Model) private readonly modelRepository: Repository<Model>,
     @InjectRepository(Availability) private readonly availabilityRepository: Repository<Availability>
@@ -195,9 +198,15 @@ export class ModelCatalogueService {
       return;
     }
 
+    const previousTasks = model.tasks;
+
     await this.modelRepository.update({ id: model.id }, read);
 
     Object.assign(model, read);
+
+    if (!isDeepStrictEqual(model.tasks, previousTasks)) {
+      await this.modelUsageRegistry.tasksChanged(model.id);
+    }
 
     this.logger.log(
       { modelId: model.id, fingerprint: model.fingerprint, type: model.type, detectedTasks: model.detectedTasks },

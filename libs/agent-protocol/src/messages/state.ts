@@ -4,7 +4,13 @@ import { BackendId, IInstancePins } from '@libs/backends';
 import { IModelMetadata } from '@libs/backends/runtime';
 
 import { MAX_MESSAGE_LENGTH } from './limits';
-import { MAX_ARCHITECTURE_LENGTH, MAX_MODEL_PATH_LENGTH, MAX_QUANTISATION_LENGTH } from './model';
+import {
+  MAX_ARCHITECTURE_LENGTH,
+  MAX_MODEL_PATH_LENGTH,
+  MAX_MODEL_TASKS,
+  MAX_QUANTISATION_LENGTH,
+  ModelTask,
+} from './model';
 import { MAX_DEVICE_KEY_LENGTH } from './telemetry';
 
 /** The agent alone reports this. */
@@ -45,6 +51,9 @@ export const desiredModelSchema = z.object({
   headCount: z.number().int().nonnegative().nullable(),
   headCountKv: z.number().int().nonnegative().nullable(),
   contextLength: z.number().int().nonnegative().nullable(),
+
+  /** Absent from a server predating the field, which left the protocol version alone. */
+  tasks: z.array(z.enum(ModelTask)).max(MAX_MODEL_TASKS).optional(),
 }) satisfies z.ZodType<IModelMetadata>;
 export type DesiredModel = z.infer<typeof desiredModelSchema>;
 

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 
 import { MAX_ARCHITECTURE_LENGTH, ModelTask } from '@libs/agent-protocol';
+
 import {
   ARCHITECTURE_SUFFIX_TASKS,
   ARCHITECTURE_TASKS,
@@ -11,8 +12,7 @@ import {
   FILE_TASKS,
   MODEL_TYPE_TASKS,
   PIPELINE_TAG_TASKS,
-} from '@libs/backends';
-
+} from './task-detection';
 import { ModelDescription } from './types/format-reader';
 
 const CARD_NAME = 'README.md';
@@ -43,7 +43,7 @@ export class RepositoryMetadataService {
     const config = await this.readConfig(directory);
     const card = await this.readCard(directory);
 
-    // Keep this order in step with `task-detection.ts` in `@libs/backends`.
+    // Keep this order in step with `task-detection.ts`.
     let tasks = this.tasksOfArchitectures(config);
 
     if (tasks.length === 0) {

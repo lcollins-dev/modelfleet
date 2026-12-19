@@ -1,13 +1,10 @@
-import { HttpStatus } from '@nestjs/common';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Express, NextFunction, Request, Response, json } from 'express';
 import helmet from 'helmet';
 import { Logger as PinoLogger } from 'nestjs-pino';
-import { Server, createServer } from 'node:http';
+import { IncomingMessage, Server, createServer } from 'node:http';
 import { initializeTransactionalContext } from 'typeorm-transactional';
-
-import { BackendErrorType, backendError } from '@libs/backends/openai';
 
 import { ConfigService } from './config/config.service';
 import { GatewayListenerService } from './gateway/gateway-listener.service';
@@ -16,9 +13,7 @@ import { AppModule } from './app.module';
 
 import { parseAgentMessage } from './core/agent/agent-message-parser';
 import { AgentWsAdapter } from './core/agent/agent-ws.adapter';
-import { EntryPoint, IEntryPointRequest } from './entry-point/entry-point';
-import { RequestExceptionFilter } from './entry-point/request-exception.filter';
-import { GATEWAY_PATH_PREFIX } from './gateway/gateway-routes';
+import { IEntryPointRequest, Listener } from './entry-point/entry-point';
 
 export const createApp = async (): Promise<NestExpressApplication> => {
   initializeTransactionalContext();
@@ -44,51 +39,36 @@ export const applyGlobalMiddleware = (app: NestExpressApplication): void => {
   // The address throttles key on req.ip, which names the proxy rather than the client unless the proxy is trusted.
   app.set('trust proxy', configService.trustProxy);
 
-  // Both listeners share this Express instance, so the management API is kept off the gateway's port here, and the
-  // inference routes off the other.
-  app.use((request: Request, response: Response, next: NextFunction) => {
-    const stamped: IEntryPointRequest = request;
+  // Both listeners share this Express instance. `listenGateway` stamps its own requests before Express sees them.
+  app.use((request: Request & IEntryPointRequest, _response: Response, next: NextFunction) => {
+    request.listener ??= Listener.MANAGEMENT;
 
-    stamped.entryPoint ??= EntryPoint.MANAGEMENT;
+    next();
+  });
 
-    const onGateway = stamped.entryPoint === EntryPoint.GATEWAY;
-    const path = request.path.toLowerCase();
-    const inferencePath = path === GATEWAY_PATH_PREFIX || path.startsWith(`${GATEWAY_PATH_PREFIX}/`);
+  const gatewayJson = json({ limit: configService.gatewayRequestMaxSizeJson });
 
-    if (onGateway === inferencePath) {
-      next();
+  // Registered before Nest's own parser, so a gateway body is read to the gateway's limit rather than the API's.
+  app.use((request: Request & IEntryPointRequest, response: Response, next: NextFunction) => {
+    if (request.listener === Listener.GATEWAY) {
+      gatewayJson(request, response, next);
 
       return;
     }
 
-    response
-      .status(HttpStatus.NOT_FOUND)
-      .json(
-        onGateway
-          ? backendError(BackendErrorType.NOT_FOUND, `This port serves ${GATEWAY_PATH_PREFIX} inference routes alone.`)
-          : { statusCode: HttpStatus.NOT_FOUND, message: 'Not Found' }
-      );
+    next();
   });
-
-  // Registered before Nest's own parser, so an inference body is read to the gateway's limit rather than the API's.
-  app.use(GATEWAY_PATH_PREFIX, json({ limit: configService.gatewayRequestMaxSizeJson }));
 
   app.use(helmet());
   app.useBodyParser('json', { limit: configService.requestMaxSizeJson });
-
-  const { httpAdapter } = app.get(HttpAdapterHost);
-
-  app.useGlobalFilters(new RequestExceptionFilter(httpAdapter));
 };
 
-/** A second socket over the same Express instance, stamping each request so the global policies can tell them apart. */
+/** A second socket over the same Express instance, stamping each request so a route can be refused on the wrong one. */
 export const listenGateway = (app: NestExpressApplication, port: number): Promise<Server> => {
   const handler = app.get(HttpAdapterHost).httpAdapter.getInstance<Express>();
 
-  const server = createServer((request, response) => {
-    const stamped: IEntryPointRequest = request;
-
-    stamped.entryPoint = EntryPoint.GATEWAY;
+  const server = createServer((request: IncomingMessage & IEntryPointRequest, response) => {
+    request.listener = Listener.GATEWAY;
 
     handler(request, response);
   });

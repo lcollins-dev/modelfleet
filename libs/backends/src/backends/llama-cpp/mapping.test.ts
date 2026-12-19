@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ChatCompletionRequest, EmbeddingRequest } from '../../openai';
-import { llamaCppChatCompletions, llamaCppEmbeddings, llamaCppTranscription } from './mapping';
+import { llamaCppChatCompletions, llamaCppEmbeddings, llamaCppResponses, llamaCppTranscription } from './mapping';
 
 const request: ChatCompletionRequest = {
   model: 'chat-8b',
@@ -52,6 +52,40 @@ describe('chatCompletionRequest', () => {
 
   it('adds no limit where the caller named none', () => {
     expect(chatMapping.request(request)).toEqual(request);
+  });
+});
+
+describe('responseRequest', () => {
+  it('gives a message without a type the one llama-server insists on', () => {
+    const input = [
+      { role: 'user', content: 'Hello' },
+      { role: 'assistant', content: 'Hi' },
+    ];
+
+    expect(llamaCppResponses.request({ model: 'chat-8b', input, max_output_tokens: 16 })).toEqual({
+      model: 'chat-8b',
+      input: [
+        { type: 'message', role: 'user', content: 'Hello' },
+        { type: 'message', role: 'assistant', content: 'Hi' },
+      ],
+      max_output_tokens: 16,
+    });
+  });
+
+  it('leaves text, and items that carry a type, as the caller sent them', () => {
+    const text = { model: 'chat-8b', input: 'Hello' };
+    const items = {
+      model: 'chat-8b',
+      input: [
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Hi' }] },
+        { type: 'function_call', call_id: 'call_1', name: 'get_weather', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'call_1', output: '18C' },
+      ],
+      tools: [{ type: 'function', name: 'get_weather' }],
+    };
+
+    expect(llamaCppResponses.request(text)).toEqual(text);
+    expect(llamaCppResponses.request(items)).toEqual(items);
   });
 });
 

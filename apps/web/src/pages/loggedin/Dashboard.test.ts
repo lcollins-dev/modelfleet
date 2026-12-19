@@ -124,6 +124,7 @@ const deployment = (id: number, name: string): ListDeploymentDto => ({
   backend: BackendId.LLAMA_CPP,
   activationPolicy: ActivationPolicy.ALWAYS,
   enabled: true,
+  placed: true,
   createdDate: new Date('2026-09-22T12:00:00.000Z'),
 });
 

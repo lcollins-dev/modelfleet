@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlacementNodeDto } from '@libs/dto';
 
 import {
+  canPinWholeNode,
   describePins,
   describePlacement,
   isAnythingPinnedOn,
@@ -10,8 +11,7 @@ import {
   isDevicePinned,
   isNodePartlyPinned,
   isNodePinned,
-  PlacementMode,
-  placementModeOf,
+  isPlaced,
   readPlacement,
   toggleCpuPin,
   toggleDevicePin,
@@ -19,7 +19,9 @@ import {
   writePlacement,
 } from './placement';
 
-const SINGLE_DEVICE = { multiDevice: false, cpuOffload: false };
+const SINGLE_DEVICE = { multiDevice: false, cpuOffload: false, cpu: true };
+
+const GPU_ONLY = { multiDevice: true, cpuOffload: false, cpu: false };
 
 describe('readPlacement', () => {
   it('reads the pinned devices', () => {
@@ -33,35 +35,67 @@ describe('readPlacement', () => {
   });
 
   it('names nothing where the deployment holds no placement', () => {
-    expect(readPlacement({ placement: { spreadAcrossNodes: true } })).toEqual({ gpus: [], nodeIds: [] });
+    expect(readPlacement({ placement: { zone: 'east' } })).toEqual({ gpus: [], nodeIds: [] });
     expect(readPlacement({})).toEqual({ gpus: [], nodeIds: [] });
   });
 
   it('drops an entry that is neither a pinned device nor a node id', () => {
     expect(readPlacement({ placement: { gpus: ['GPU-1'], nodeIds: ['3'] } })).toEqual({ gpus: [], nodeIds: [] });
   });
+
+  it('drops an entry the server would refuse, keeping the rest', () => {
+    const kept = { nodeId: 1, deviceKey: 'GPU-1' };
+    const gpus = [
+      kept,
+      { nodeId: 0, deviceKey: 'GPU-2' },
+      { nodeId: 1, deviceKey: '' },
+      { nodeId: 1, deviceKey: 'G'.repeat(129) },
+      { nodeId: 1, deviceKey: 'GPU-3', slot: 0 },
+    ];
+
+    expect(readPlacement({ placement: { gpus, nodeIds: [2, 0, 1.5] } })).toEqual({ gpus: [kept], nodeIds: [2] });
+  });
 });
 
-describe('placementModeOf', () => {
-  it("reads a placement naming neither as the scheduler's own choice", () => {
-    expect(placementModeOf({ gpus: [], nodeIds: [] })).toBe(PlacementMode.AUTOMATIC);
+describe('isPlaced', () => {
+  it('reads a selection naming neither as no placement', () => {
+    expect(isPlaced({ gpus: [], nodeIds: [] })).toBe(false);
   });
 
-  it("reads a placement naming a node's CPU as pinned", () => {
-    expect(placementModeOf({ gpus: [], nodeIds: [3] })).toBe(PlacementMode.PIN);
+  it("reads a selection naming a node's CPU as placed", () => {
+    expect(isPlaced({ gpus: [], nodeIds: [3] })).toBe(true);
   });
 
-  it('reads a placement naming devices as pinned', () => {
-    expect(placementModeOf({ gpus: [{ nodeId: 1, deviceKey: 'GPU-1' }], nodeIds: [] })).toBe(PlacementMode.PIN);
+  it('reads a selection naming devices as placed', () => {
+    expect(isPlaced({ gpus: [{ nodeId: 1, deviceKey: 'GPU-1' }], nodeIds: [] })).toBe(true);
+  });
+});
+
+describe('canPinWholeNode', () => {
+  it('lets a multi-device backend take every GPU on a node', () => {
+    expect(canPinWholeNode(['GPU-1', 'GPU-2'], GPU_ONLY)).toBe(true);
+  });
+
+  it('refuses a single-device backend every GPU on a node holding several', () => {
+    expect(canPinWholeNode(['GPU-1', 'GPU-2'], SINGLE_DEVICE)).toBe(false);
+  });
+
+  it('lets a single-device backend take a node holding one GPU or none', () => {
+    expect(canPinWholeNode(['GPU-1'], SINGLE_DEVICE)).toBe(true);
+    expect(canPinWholeNode([], SINGLE_DEVICE)).toBe(true);
+  });
+
+  it('refuses a node with no GPU where the backend has no image to run on its CPU', () => {
+    expect(canPinWholeNode([], GPU_ONLY)).toBe(false);
   });
 });
 
 describe('writePlacement', () => {
   it('keeps the placement keys the picker does not model', () => {
-    const configuration = { placement: { spreadAcrossNodes: true } };
+    const configuration = { placement: { zone: 'east' } };
 
     expect(writePlacement(configuration, { gpus: [{ nodeId: 1, deviceKey: 'GPU-1' }], nodeIds: [] })).toEqual({
-      spreadAcrossNodes: true,
+      zone: 'east',
       gpus: [{ nodeId: 1, deviceKey: 'GPU-1' }],
     });
   });
@@ -82,10 +116,10 @@ describe('writePlacement', () => {
     expect(writePlacement(configuration, { gpus: [], nodeIds: [3] })).toEqual({ nodeIds: [3] });
   });
 
-  it('leaves the other placement keys standing when the pins go', () => {
-    const configuration = { placement: { gpus: [{ nodeId: 1, deviceKey: 'GPU-1' }], spreadAcrossNodes: true } };
+  it('removes placement whole when the pins go, so a preset placing the deployment stands', () => {
+    const configuration = { placement: { gpus: [{ nodeId: 1, deviceKey: 'GPU-1' }], zone: 'east' } };
 
-    expect(writePlacement(configuration, { gpus: [], nodeIds: [] })).toEqual({ spreadAcrossNodes: true });
+    expect(writePlacement(configuration, { gpus: [], nodeIds: [] })).toBeUndefined();
   });
 });
 
@@ -295,11 +329,36 @@ describe('pinning for a backend that runs on one GPU and cannot offload', () => 
     expect(toggleDevicePin(selection, 1, 'GPU-1', SINGLE_DEVICE).gpus).toEqual([{ nodeId: 2, deviceKey: 'GPU-9' }]);
   });
 
-  it('ticks a whole node onto its first GPU alone, clearing its CPU', () => {
-    expect(toggleNodePin({ gpus: [], nodeIds: [1] }, 1, ['GPU-1', 'GPU-2'], true, SINGLE_DEVICE)).toEqual({
+  it('ticks a whole node holding one GPU onto it, clearing its CPU', () => {
+    expect(toggleNodePin({ gpus: [], nodeIds: [1] }, 1, ['GPU-1'], true, SINGLE_DEVICE)).toEqual({
       gpus: [{ nodeId: 1, deviceKey: 'GPU-1' }],
       nodeIds: [],
     });
+  });
+
+  it('leaves the selection alone where ticking a whole node would take more GPUs than the backend allows', () => {
+    const selection = { gpus: [], nodeIds: [1] };
+
+    expect(toggleNodePin(selection, 1, ['GPU-1', 'GPU-2'], true, SINGLE_DEVICE)).toBe(selection);
+  });
+
+  it('unticks a whole node however many GPUs it holds', () => {
+    const selection = {
+      gpus: [
+        { nodeId: 1, deviceKey: 'GPU-1' },
+        { nodeId: 1, deviceKey: 'GPU-2' },
+      ],
+      nodeIds: [],
+    };
+
+    expect(toggleNodePin(selection, 1, ['GPU-1', 'GPU-2'], false, SINGLE_DEVICE)).toEqual({ gpus: [], nodeIds: [] });
+  });
+
+  it('leaves a node with no GPU unticked where the backend cannot run on its CPU, and unticks one that was', () => {
+    const selection = { gpus: [], nodeIds: [] };
+
+    expect(toggleNodePin(selection, 4, [], true, GPU_ONLY)).toBe(selection);
+    expect(toggleNodePin({ gpus: [], nodeIds: [4] }, 4, [], false, GPU_ONLY)).toEqual(selection);
   });
 
   it('ticks a node with no GPU onto its CPU', () => {
@@ -327,8 +386,8 @@ describe('describePlacement', () => {
     },
   ];
 
-  it('reads a placement holding no pins as automatic', () => {
-    expect(describePlacement({}, NODES)).toBe('Automatic');
+  it('reads a placement holding no pins as none', () => {
+    expect(describePlacement({}, NODES)).toBe('None');
   });
 
   it('names a pinned node and its devices as the picker does', () => {

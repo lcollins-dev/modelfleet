@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { enumValue, optionalText, requestBody, text } from '../../../fields';
-import { ListApiKeyDto } from './api-key';
+import { ApiKeyType, ListApiKeyDto } from './api-key';
 
 export enum ApiKeyListStatus {
   ANY = 'any',
@@ -25,6 +25,8 @@ export type ApiKeyListResponseDto = z.infer<typeof ApiKeyListResponseDto>;
 
 export const CreateApiKeyRequestDto = requestBody({
   name: text(1, 128, { trim: true }),
+
+  type: enumValue(ApiKeyType),
 });
 export type CreateApiKeyRequestDto = z.infer<typeof CreateApiKeyRequestDto>;
 

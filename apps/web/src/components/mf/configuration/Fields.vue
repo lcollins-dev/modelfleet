@@ -37,14 +37,6 @@
     </nav>
 
     <div class="flex min-w-0 flex-col px-6 py-5">
-      <div v-if="railed" class="mb-4">
-        <div class="text-base font-semibold text-header">{{ active.label }}</div>
-
-        <div v-if="active.description" class="mt-0.5 text-pretty text-xs leading-snug text-muted">
-          {{ active.description }}
-        </div>
-      </div>
-
       <ui-form v-show="active.group === LEAD_GROUP" :name="formName" @submit="emit('submit')">
         <slot :fields="leadFields" :values="values" :set-field="setField" :inherited="inheritedValue" />
 
@@ -58,14 +50,21 @@
         :name="formName"
         @submit="emit('submit')"
       >
-        <mf-configuration-field
-          v-for="field of section.fields"
-          :key="field.name"
-          :field="field"
-          :inherited="inheritedValue(field.name)"
-          :model-value="values[field.name] ?? null"
-          @update:model-value="setField(field.name, $event)"
-        />
+        <ui-form-section
+          v-for="block of section.blocks"
+          :key="block.heading?.heading ?? ''"
+          :title="block.heading?.label"
+          :subtitle="block.heading?.description"
+        >
+          <mf-configuration-field
+            v-for="field of block.fields"
+            :key="field.name"
+            :field="field"
+            :inherited="inheritedValue(field.name)"
+            :model-value="values[field.name] ?? null"
+            @update:model-value="setField(field.name, $event)"
+          />
+        </ui-form-section>
 
         <button type="submit" class="hidden" tabindex="-1" aria-hidden="true" />
       </ui-form>
@@ -79,12 +78,13 @@ import { Component, computed, inject, ref } from 'vue';
 import { BackendField, BackendDeclaration } from '@libs/backends';
 import type { ConfigurationDocument, ConfigurationValue } from '@libs/dto';
 
-import { ConfigurationFormValue, ConfigurationFormValues, holdsKey } from '@/utils/configuration/fields';
-import { configurationGroupDescription, configurationGroupIcon } from '@/utils/configuration/groups';
+import { ConfigurationFormValue } from '@/utils/configuration/controls';
+import { ConfigurationFormValues, holdsKey } from '@/utils/configuration/fields';
+import { IHeadedFields, configurationGroupIcon, headedFields } from '@/utils/configuration/groups';
 
 import { useErrorStore } from '@/stores/error';
 
-import { UiForm, UiNavItem } from '@/components/ui';
+import { UiForm, UiFormSection, UiNavItem } from '@/components/ui';
 import { TAG_TYPE_CLASSES } from '@/components/ui/display/tag';
 import { FORM_CONTEXT_KEY } from '@/components/ui/form/formContext';
 
@@ -93,7 +93,6 @@ import MfConfigurationField from './Field.vue';
 export interface IConfigurationLead {
   label: string;
   icon: Component;
-  description?: string;
 
   /** Document keys the slot renders, so the rail can mark the section when one fails validation. */
   keys?: string[];
@@ -105,9 +104,9 @@ export interface IConfigurationLead {
 interface ISection {
   group: string;
   label: string;
-  description: string;
   icon: Component;
   fields: BackendField[];
+  blocks: IHeadedFields[];
   own: number;
   fromPreset: number;
   errors: number;
@@ -168,9 +167,9 @@ const declaredSections = computed<ISection[]>(() => {
       return {
         group: group.group,
         label: group.label,
-        description: configurationGroupDescription(group.group),
         icon: configurationGroupIcon(group.group),
         fields,
+        blocks: headedFields(group, fields),
         ...countSet(fields.map(field => field.name)),
         errors: errorCount(fields.map(field => field.name)),
       };
@@ -189,9 +188,9 @@ const sections = computed<ISection[]>(() => {
     {
       group: LEAD_GROUP,
       label: lead.label,
-      description: lead.description ?? '',
       icon: lead.icon,
       fields: [],
+      blocks: [],
       ...countSet(leadCounted.value),
       errors: errorCount(lead.keys ?? []),
     },

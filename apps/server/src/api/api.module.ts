@@ -1,5 +1,10 @@
 import { Module } from '@nestjs/common';
 
+import { AuthGuard } from './v1/user/guards/auth.guard';
+import { ExtendedBaseExceptionFilter } from '@/common/interceptors/ExtendedBaseExceptionFilter';
+
+import { ApiEntryPointService } from './api-entry-point.service';
+
 import { ApiKeyApiModule } from './v1/api-key/api-key-api.module';
 import { AvailabilityApiModule } from './v1/availability/availability-api.module';
 import { BatchJobApiModule } from './v1/batch-job/batch-job-api.module';
@@ -32,5 +37,7 @@ import { VersionApiModule } from './v1/version/version-api.module';
     ApiKeyApiModule,
     DownloadApiModule,
   ],
+  // The base filter takes the HTTP adapter by property injection, so Nest must build it.
+  providers: [AuthGuard, ExtendedBaseExceptionFilter, ApiEntryPointService],
 })
 export class ApiModule {}

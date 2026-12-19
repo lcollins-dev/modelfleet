@@ -26,7 +26,23 @@ const entryPointPatterns = [
     message:
       'The inference gateway is a second caller of core/, beside api/. An import here would put an OpenAI-shaped response inside the domain it is built from.',
   },
+  {
+    group: ['@/mcp', '@/mcp/**', '**/mcp', '**/mcp/**'],
+    message:
+      'The MCP server is a third caller of core/, beside api/ and the gateway. An import here would put an agent-shaped answer inside the domain it is built from.',
+  },
 ];
+
+const [apiPattern, gatewayPattern, mcpPattern] = entryPointPatterns;
+
+const peerEntryPointMessage = 'Entry points are peers that each read core/ alone. Share through core/ instead.';
+
+const peerPatternOf = pattern => ({ group: pattern.group, message: peerEntryPointMessage });
+
+const enforcerMessage =
+  "entry-point/ enforces whatever entry point a controller declares and knows none of them. Define the policy in the surface's own entry point service instead.";
+
+const enforcerPatternOf = pattern => ({ group: pattern.group, message: enforcerMessage });
 
 const dtoShapePattern = {
   group: ['@libs/dto'],
@@ -62,6 +78,22 @@ export default defineConfig([
     rules: restrictImports(...entryPointPatterns, dtoShapePattern),
   },
   {
+    files: ['src/entry-point/**/*.ts'],
+    rules: restrictImports(...entryPointPatterns.map(enforcerPatternOf)),
+  },
+  {
+    files: ['src/mcp/**/*.ts'],
+    rules: restrictImports(peerPatternOf(apiPattern), peerPatternOf(gatewayPattern)),
+  },
+  {
+    files: ['src/api/**/*.ts'],
+    rules: restrictImports(peerPatternOf(gatewayPattern), peerPatternOf(mcpPattern)),
+  },
+  {
+    files: ['src/gateway/**/*.ts'],
+    rules: restrictImports(peerPatternOf(apiPattern), peerPatternOf(mcpPattern)),
+  },
+  {
     files: ['src/gateway/**/*.ts', 'integration/tests/gateway/**/*.ts'],
 
     rules: {
@@ -77,6 +109,18 @@ export default defineConfig([
 
         // Node's stream contract names the methods a Transform implements `_transform` and `_flush`.
         { selector: 'classMethod', format: ['camelCase'], leadingUnderscore: 'allow' },
+      ],
+    },
+  },
+  {
+    // A decorator is a const named in PascalCase, as Nest's own are.
+    files: ['src/**/*.decorator.ts'],
+
+    rules: {
+      '@typescript-eslint/naming-convention': [
+        'error',
+        ...namingConventionOptions,
+        { selector: 'variable', modifiers: ['const'], format: ['camelCase', 'UPPER_CASE', 'PascalCase'] },
       ],
     },
   },

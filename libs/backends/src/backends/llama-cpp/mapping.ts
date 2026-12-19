@@ -8,11 +8,18 @@ import {
   EMBEDDING_OBJECT,
   EmbeddingRequest,
   EmbeddingResponse,
+  ResponseRequest,
   TranscriptionResponse,
 } from '../../openai';
-import { IChatCompletionsMapping, IEmbeddingsMapping, ITranscriptionMapping } from '../../runtime/mapping';
+import {
+  IChatCompletionsMapping,
+  IEmbeddingsMapping,
+  IResponsesMapping,
+  ITranscriptionMapping,
+} from '../../runtime/hooks/mapping';
 
 const ASR_TEXT_TAG = '<asr_text>';
+const MESSAGE_ITEM = 'message';
 
 export const llamaCppChatCompletions: IChatCompletionsMapping = {
   request: chatCompletionRequest,
@@ -20,11 +27,13 @@ export const llamaCppChatCompletions: IChatCompletionsMapping = {
   chunk: chatCompletionChunk,
 };
 
+export const llamaCppResponses: IResponsesMapping = { request: responseRequest };
+
 export const llamaCppEmbeddings: IEmbeddingsMapping = { request: embeddingRequest, response: embeddingResponse };
 
 export const llamaCppTranscription: ITranscriptionMapping = { response: transcriptionResponse };
 
-/** llama.cpp reads `max_tokens` alone, so a request naming only OpenAI's replacement would be served unbounded. */
+/** An older image an operator names may read `max_tokens` alone, and would serve OpenAI's replacement unbounded. */
 function chatCompletionRequest(request: ChatCompletionRequest): unknown {
   const limit = request.max_completion_tokens;
 
@@ -43,6 +52,19 @@ function chatCompletionChunk(chunk: unknown): ChatCompletionChunk {
   return ChatCompletionChunk.parse(withObject(chunk, CHAT_COMPLETION_CHUNK_OBJECT));
 }
 
+/** llama-server refuses an assistant message without the `type` OpenAI leaves optional. */
+function responseRequest(request: ResponseRequest): unknown {
+  if (typeof request.input === 'string') {
+    return request;
+  }
+
+  const input = request.input.map(item =>
+    item.role !== undefined && item.type === undefined ? { ...item, type: MESSAGE_ITEM } : item
+  );
+
+  return { ...request, input };
+}
+
 function embeddingRequest(request: EmbeddingRequest): unknown {
   return request;
 }
@@ -59,7 +81,7 @@ function embeddingResponse(body: unknown): EmbeddingResponse {
   return EmbeddingResponse.parse({ ...listed, data });
 }
 
-/** Keeps the text after the first tag, since llama-server relays Qwen3-ASR's raw tagged output (llama.cpp #26749). */
+/** llama-server relays Qwen3-ASR's raw tagged output where the GGUF's chat template lacks the tag (llama.cpp #26749). */
 function transcriptionResponse(body: unknown): TranscriptionResponse {
   const parsed = TranscriptionResponse.parse(body);
   const tagAt = parsed.text.indexOf(ASR_TEXT_TAG);

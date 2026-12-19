@@ -1,14 +1,18 @@
 import { BackendOperation } from '../../definition';
-import { BackendHook, HookKind, HookRegistry } from '../../runtime/hooks';
+import { BackendHook, HookKind, HookRegistry } from '../../runtime/hooks/hooks';
 import { LlamaCppHook } from './definition';
-import { llamaCppChatCompletions, llamaCppEmbeddings, llamaCppTranscription } from './mapping';
-import { llamaCppSizeVram } from './sizing';
+import { llamaCppChatCompletions, llamaCppEmbeddings, llamaCppResponses, llamaCppTranscription } from './mapping';
+import { llamaCppSizeVram } from './memory/sizing';
 
 export const llamaCppHooks: HookRegistry = new Map<string, BackendHook>([
   [LlamaCppHook.VRAM, { kind: HookKind.SIZING, size: llamaCppSizeVram }],
   [
     LlamaCppHook.CHAT_COMPLETIONS,
     { kind: HookKind.MAPPING, operation: BackendOperation.CHAT_COMPLETIONS, mapping: llamaCppChatCompletions },
+  ],
+  [
+    LlamaCppHook.RESPONSES,
+    { kind: HookKind.MAPPING, operation: BackendOperation.RESPONSES, mapping: llamaCppResponses },
   ],
   [
     LlamaCppHook.EMBEDDINGS,

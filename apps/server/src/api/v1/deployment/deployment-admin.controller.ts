@@ -21,11 +21,14 @@ import {
 import { AllowedRoles } from '../user/decorators/allowed-roles.decorator';
 import { GetUser } from '../user/decorators/user.decorator';
 import { ZodPipe } from '@/common/pipes/zod.pipe';
+import { EntryPoint } from '@/entry-point/entry-point.decorator';
 
 import { User } from '@/core/user/entities/user.entity';
 
 import { DeploymentAdminService } from './deployment-admin.service';
+import { ApiEntryPointService } from '@/api/api-entry-point.service';
 
+@EntryPoint(ApiEntryPointService)
 @Controller('api/v1/admin/deployment')
 @AllowedRoles(UserRoleId.SYSTEM_ADMIN)
 export class DeploymentAdminController {

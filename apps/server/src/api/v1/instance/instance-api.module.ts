@@ -7,10 +7,9 @@ import { DeploymentInstanceAdminController } from './deployment-instance-admin.c
 import { InstanceAdminController } from './instance-admin.controller';
 import { NodeInstanceAdminController } from './node-instance-admin.controller';
 
-import { AgentModule } from '@/core/agent/agent.module';
 import { DeploymentModule } from '@/core/deployment/deployment.module';
-import { EventModule } from '@/core/event/event.module';
 import { GpuModule } from '@/core/gpu/gpu.module';
+import { InstanceOutputModule } from '@/core/instance-output/instance-output.module';
 import { InstanceModule } from '@/core/instance/instance.module';
 import { NodeModule } from '@/core/node/node.module';
 import { SupervisorModule } from '@/core/supervisor/supervisor.module';
@@ -18,11 +17,10 @@ import { TelemetryModule } from '@/core/telemetry/telemetry.module';
 
 @Module({
   imports: [
-    AgentModule,
     DeploymentModule,
-    EventModule,
     GpuModule,
     InstanceModule,
+    InstanceOutputModule,
     NodeModule,
     SupervisorModule,
     TelemetryModule,

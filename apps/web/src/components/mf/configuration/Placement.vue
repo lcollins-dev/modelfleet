@@ -1,41 +1,29 @@
 <template>
-  <ui-form-field v-slot="{ input }" path="placement" label="Placement" :help="helper">
-    <div>
-      <ui-segmented-control
-        v-bind="input"
-        aria-label="Placement"
-        :value="mode"
-        :options="options"
-        @update:value="setMode"
+  <ui-form-field v-slot="{ input }" :path="FleetKey.PLACEMENT" label="Placement" :help="helper">
+    <ui-picker-frame
+      v-bind="input"
+      label="Nodes"
+      :loading="loadingNodes"
+      :empty="nodes.length === 0 ? 'No nodes are available for placement yet.' : ''"
+      data-testid="placement-nodes"
+    >
+      <mf-placement-node
+        v-for="node of nodes"
+        :key="node.id"
+        v-model="selection"
+        :node="node"
+        :verdict="verdictOf(node.id)"
+        :rules="rules"
       />
-    </div>
 
-    <template v-if="mode === PlacementMode.PIN">
-      <ui-picker-frame
-        class="mt-3"
-        label="Nodes"
-        :loading="loadingNodes"
-        :empty="nodes.length === 0 ? 'No nodes are available for placement yet.' : ''"
-        data-testid="placement-nodes"
-      >
-        <mf-placement-node
-          v-for="node of nodes"
-          :key="node.id"
-          v-model="selection"
-          :node="node"
-          :verdict="verdictOf(node.id)"
-          :rules="rules"
-        />
+      <template v-if="previewNote !== null" #footer>
+        <span :class="previewNote.warning ? 'text-warning' : 'text-muted'" data-testid="placement-preview-note">
+          {{ previewNote.text }}
+        </span>
+      </template>
+    </ui-picker-frame>
 
-        <template v-if="previewNote !== null" #footer>
-          <span :class="previewNote.warning ? 'text-warning' : 'text-muted'" data-testid="placement-preview-note">
-            {{ previewNote.text }}
-          </span>
-        </template>
-      </ui-picker-frame>
-
-      <div class="mt-2 text-pretty text-xs leading-snug text-muted">{{ pinNote }}</div>
-    </template>
+    <div class="mt-2 text-pretty text-xs leading-snug text-muted">{{ pinNote }}</div>
   </ui-form-field>
 </template>
 
@@ -44,21 +32,21 @@ import { useDebounceFn } from '@vueuse/core';
 import { computed, onMounted, ref, watch } from 'vue';
 
 import type { BackendId } from '@libs/backends';
-import { definitionFor } from '@libs/backends';
+import { FleetKey, ImageVariant, definitionFor } from '@libs/backends';
 import type { InstancePlacementDto, ListNodeDto, PlacementNodeDto, PlacementPreviewRequestDto } from '@libs/dto';
 import { ActivationPolicy } from '@libs/dto';
 
 import { Config } from '@/Config';
 
 import type { IPinRules, IPinnableNode, IPlacementSelection } from '@/utils/configuration/placement';
-import { ANY_PINS, PlacementMode, isAnythingPinnedOn, placementModeOf } from '@/utils/configuration/placement';
+import { ANY_PINS, isAnythingPinnedOn, isPlaced } from '@/utils/configuration/placement';
 
 import { useLogService } from '@/services/LogService';
 import { useInstanceAdminService } from '@/services/api/admin/InstanceAdminService';
 import { useNodeAdminService } from '@/services/api/admin/NodeAdminService';
 import { useTelemetryAdminService } from '@/services/api/admin/TelemetryAdminService';
 
-import { ISegmentedControlOption, UiFormField, UiPickerFrame, UiSegmentedControl } from '@/components/ui';
+import { UiFormField, UiPickerFrame } from '@/components/ui';
 
 import MfPlacementNode from './PlacementNode.vue';
 
@@ -91,8 +79,11 @@ const props = withDefaults(
     activationPolicy: ActivationPolicy;
 
     deploymentId?: number | null;
+
+    /** True where the deployment or its preset names an image, which a CPU start runs where the backend has none. */
+    imageConfigured?: boolean;
   }>(),
-  { deploymentId: null }
+  { deploymentId: null, imageConfigured: false }
 );
 
 const selection = defineModel<IPlacementSelection>({ required: true });
@@ -102,12 +93,20 @@ const rules = computed<IPinRules>(() => {
     return ANY_PINS;
   }
 
-  const container = definitionFor(props.backend).container;
+  const definition = definitionFor(props.backend);
 
-  return { multiDevice: container.multiDevice, cpuOffload: container.cpuOffload };
+  return {
+    multiDevice: definition.container.multiDevice,
+    cpuOffload: definition.container.cpuOffload,
+    cpu: definition.images[ImageVariant.CPU] !== undefined || props.imageConfigured,
+  };
 });
 
 const pinChoices = computed(() => {
+  if (!rules.value.cpu) {
+    return rules.value.multiDevice ? "one or more of a node's GPUs" : "one of a node's GPUs";
+  }
+
   if (!rules.value.cpuOffload) {
     return rules.value.multiDevice ? "a node's CPU or one or more of its GPUs" : "a node's CPU or one of its GPUs";
   }
@@ -115,12 +114,15 @@ const pinChoices = computed(() => {
   return rules.value.multiDevice ? "a node's CPU, one or more of its GPUs, or both" : "a node's CPU, one GPU, or both";
 });
 
-const options: ISegmentedControlOption<PlacementMode>[] = [
-  { value: PlacementMode.AUTOMATIC, label: 'Automatic' },
-  { value: PlacementMode.PIN, label: 'Pick devices' },
-];
-
 const pinNote = computed(() => {
+  if (!rules.value.cpu) {
+    return (
+      'Each selected node runs one instance using its selected GPUs. This backend has no CPU image. Set a container ' +
+      'image to run it on a CPU. You can save a placement with insufficient memory. It will wait until enough ' +
+      'memory is available to start.'
+    );
+  }
+
   const offload = rules.value.cpuOffload
     ? ' Select CPU alongside GPUs to allow offloading to RAM.'
     : ' This backend supports either CPU or GPU execution. Selecting one clears the other.';
@@ -134,17 +136,7 @@ const pinNote = computed(() => {
 const nodes = ref<IPinnableNode[]>([]);
 const loadingNodes = ref(false);
 
-/**
- * Held here rather than read from the selection, since a mode the operator has picked but not filled in yet names
- * no placement and would otherwise read back as automatic the moment it was chosen.
- */
-const mode = ref(placementModeOf(selection.value));
-
-const helper = computed(() =>
-  mode.value === PlacementMode.PIN
-    ? `Run only on the selected hardware. Choose ${pinChoices.value}.`
-    : 'Let the scheduler choose devices with enough capacity. It replaces a replica if one fails.'
-);
+const helper = computed(() => `Choose where this deployment runs: ${pinChoices.value}.`);
 
 const preview = ref<InstancePlacementDto | null>(null);
 const previewing = ref(false);
@@ -154,7 +146,7 @@ const previewFailed = ref(false);
 const previewCount = ref(0);
 
 const previewRequest = computed<PlacementPreviewRequestDto | null>(() => {
-  if (props.modelId === null || placementModeOf(selection.value) !== PlacementMode.PIN) {
+  if (props.modelId === null || !isPlaced(selection.value)) {
     return null;
   }
 
@@ -169,7 +161,7 @@ const previewRequest = computed<PlacementPreviewRequestDto | null>(() => {
 });
 
 const previewNote = computed<IPreviewNote | null>(() => {
-  if (placementModeOf(selection.value) !== PlacementMode.PIN) {
+  if (!isPlaced(selection.value)) {
     return null;
   }
 
@@ -194,14 +186,6 @@ const verdictOf = (nodeId: number): PlacementNodeDto | null =>
   isAnythingPinnedOn(selection.value, nodeId)
     ? (preview.value?.nodes.find(node => node.nodeId === nodeId) ?? null)
     : null;
-
-const setMode = (next: PlacementMode) => {
-  mode.value = next;
-
-  if (next === PlacementMode.AUTOMATIC) {
-    selection.value = { gpus: [], nodeIds: [] };
-  }
-};
 
 const withDevices = (node: ListNodeDto): Promise<IPinnableNode> =>
   telemetryAdminService
@@ -285,16 +269,6 @@ watch(
     });
   },
   { immediate: true }
-);
-
-// A document that names a placement wins, so opening a saved deployment lands on the mode it was saved in.
-watch(
-  () => placementModeOf(selection.value),
-  next => {
-    if (next !== PlacementMode.AUTOMATIC) {
-      mode.value = next;
-    }
-  }
 );
 
 onMounted(() => {

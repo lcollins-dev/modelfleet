@@ -29,6 +29,9 @@ contextSize: 8192
 threads: 16
 `;
 
+// No test here starts an instance, so the node the placement names need not exist.
+const PLACEMENT = 'placement:\n  nodeIds:\n    - 1\n';
+
 interface IPresetRow {
   schemaVersion: number;
   document: string;
@@ -173,7 +176,7 @@ describe('Preset admin routes (integration)', () => {
         modelId: await insertModel(),
         presetId,
         activationPolicy: ActivationPolicy.ALWAYS,
-        document: 'threads: 8\n',
+        document: `threads: 8\n${PLACEMENT}`,
       }).expect(201);
 
       const response = await getPresetList(app, adminToken, { search: name }).expect(200);
@@ -222,7 +225,7 @@ describe('Preset admin routes (integration)', () => {
         modelId: await insertModel(),
         presetId: impactPresetId,
         activationPolicy: ActivationPolicy.ALWAYS,
-        document,
+        document: `${document}${PLACEMENT}`,
       }).expect(201);
     };
 
@@ -279,7 +282,7 @@ describe('Preset admin routes (integration)', () => {
         modelId,
         presetId,
         activationPolicy: ActivationPolicy.ALWAYS,
-        document: '',
+        document: PLACEMENT,
       }).expect(201);
 
       const response = await deletePreset(app, adminToken, presetId).expect(400);

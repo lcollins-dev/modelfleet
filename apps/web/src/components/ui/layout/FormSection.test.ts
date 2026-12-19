@@ -21,4 +21,11 @@ describe('UiFormSection', () => {
     expect(wrapper.find('h3').exists()).toBe(false);
     expect(wrapper.find('p').exists()).toBe(false);
   });
+
+  it('spaces its fields below a title that has no subtitle', () => {
+    const wrapper = mount(FormSection, { props: { title: 'Projector' } });
+
+    expect(wrapper.get('header').classes()).toContain('mb-4');
+    expect(wrapper.find('p').exists()).toBe(false);
+  });
 });

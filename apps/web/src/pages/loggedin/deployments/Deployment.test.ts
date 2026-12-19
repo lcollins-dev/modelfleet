@@ -76,6 +76,7 @@ const deployment = (extra: Partial<DeploymentDto> = {}): DeploymentDto => ({
   backend: BackendId.LLAMA_CPP,
   activationPolicy: ActivationPolicy.ALWAYS,
   enabled: true,
+  placed: true,
   createdDate: new Date(),
   description: null,
   schemaVersion: 1,
@@ -201,6 +202,12 @@ describe('Deployment page', () => {
     expect(wrapper.text()).not.toContain('Llama-3.1-70B on llama.cpp ·');
     expect(wrapper.get('a[href="/deployments/5/configuration"]').text()).toBe('Edit Settings');
     expect(wrapper.get('[data-testid="deployment-model-link"]').attributes('href')).toBe('/models/9');
+  });
+
+  it('offers a duplicate that opens the create screen filled from this deployment', async () => {
+    const { wrapper } = await mountDeployment();
+
+    expect(wrapper.get('a[href="/deployments/create?from=5"]').text()).toBe('Duplicate');
   });
 
   it('links the preset from the settings card', async () => {
@@ -677,6 +684,32 @@ describe('Deployment page', () => {
       expect(startDeployment).toHaveBeenCalledWith(5);
       expect(useDialogStore().top).toBeNull();
     });
+  });
+
+  it('notices a deployment with no placement in place of why it cannot start, linking to its settings', async () => {
+    getDeployment.mockResolvedValue(deployment({ placed: false }));
+    getDeploymentInstances.mockResolvedValue(
+      instancesResponse({
+        instances: [],
+        placement: {
+          nodes: [],
+          problem: 'No devices are selected for this deployment. Choose devices in the deployment settings',
+        },
+      })
+    );
+
+    const { wrapper } = await mountDeployment();
+    const notice = wrapper.get('[data-testid="placement-needed"]');
+
+    expect(notice.text()).toContain('Placement needed');
+    expect(notice.get('a').attributes('href')).toBe('/deployments/5/configuration');
+    expect(wrapper.text()).not.toContain('Unable to start');
+  });
+
+  it('notices no missing placement on a placed deployment', async () => {
+    const { wrapper } = await mountDeployment();
+
+    expect(wrapper.find('[data-testid="placement-needed"]').exists()).toBe(false);
   });
 
   it('reports a start that every node refused as a warning', async () => {

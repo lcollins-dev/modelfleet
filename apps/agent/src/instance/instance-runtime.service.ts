@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { basename, dirname, join, posix } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Observable } from 'rxjs';
 
 import {
@@ -9,14 +9,8 @@ import {
   MAX_MESSAGE_LENGTH,
   ObservedInstance,
 } from '@libs/agent-protocol';
-import { BackendDefinition, imageVariantOf, Readiness, resolveImage } from '@libs/backends';
-import {
-  backendFor,
-  IContainerSpecification,
-  IModelCompanion,
-  IModelWeights,
-  renderContainer,
-} from '@libs/backends/runtime';
+import { definitionFor } from '@libs/backends';
+import { IContainerSpecification, IHostCompanion, IHostWeights, renderContainer } from '@libs/backends/runtime';
 
 import { ContainedPaths } from '../common/contained-paths';
 import { ConfigService } from '../config/config.service';
@@ -31,11 +25,9 @@ import {
   IContainerAdoption,
   IContainerSupervision,
   readAdoption,
-  readBackend,
   readInstanceKey,
   readRevision,
 } from './instance-labels';
-import { launchTimeoutMs } from './launch-timeout';
 import { ReadinessService } from './readiness.service';
 
 const PULLING_MESSAGE = 'Pulling the backend image';
@@ -167,7 +159,7 @@ export class InstanceRuntimeService implements OnModuleInit {
     }
   }
 
-  /** Removes the instance's container whether or not it was running, with the backend's declared grace period. */
+  /** Removes the instance's container whether or not it was running, with the grace period it was created with. */
   async stop(instanceKey: string): Promise<void> {
     this.launches.delete(instanceKey);
     this.readinessService.forget(instanceKey);
@@ -178,25 +170,21 @@ export class InstanceRuntimeService implements OnModuleInit {
         continue;
       }
 
-      await this.containerService.stopAndRemove(container.id, this.graceSecondsOf(container));
+      await this.containerService.stopAndRemove(container.id);
     }
   }
 
   private async launch(desired: DesiredInstance, gpuTotalBytes: ReadonlyMap<string, number>): Promise<void> {
-    const definition = backendFor(desired.backend).definition;
-    const image = this.imageOf(desired, definition);
-    const [weights, ...shards] = await this.resolveWeights(desired.weightsPath, definition);
-    const specification = renderContainer(definition, {
+    const specification = renderContainer(definitionFor(desired.backend), {
       instanceKey: desired.instanceKey,
       servedModel: desired.servedModel,
       model: desired.model,
-      weights,
-      shards,
-      companions: await this.resolveCompanions(desired, definition.modelMount),
+      weights: await this.resolveWeights(desired.weightsPath),
+      companions: await this.resolveCompanions(desired),
       configuration: desired.configuration,
       pins: desired.pins,
       gpuTotalBytes,
-      image,
+      image: desired.image,
     });
 
     if (!(await this.ensureImage(desired, specification))) {
@@ -209,8 +197,7 @@ export class InstanceRuntimeService implements OnModuleInit {
     const body = containerCreateBody({
       instanceKey: desired.instanceKey,
       specification,
-      container: definition.container,
-      labels: adoptionLabels(this.adoptionOf(desired, definition, specification.port)),
+      labels: adoptionLabels(this.adoptionOf(desired, specification)),
       network: this.configService.instanceNetwork,
     });
 
@@ -374,44 +361,13 @@ export class InstanceRuntimeService implements OnModuleInit {
     }
   }
 
-  private adoptionOf(desired: DesiredInstance, definition: BackendDefinition, port: number): IContainerAdoption {
+  private adoptionOf(desired: DesiredInstance, specification: IContainerSpecification): IContainerAdoption {
     return {
       revision: desired.revision,
-      probe: definition.readiness.probe,
-      port,
-      startTimeoutMs: this.startTimeoutMs(desired, definition.readiness),
+      probe: specification.readiness.probe,
+      port: specification.port,
+      startTimeoutMs: specification.readiness.startTimeoutMs,
     };
-  }
-
-  private startTimeoutMs(desired: DesiredInstance, readiness: Readiness): number {
-    if (readiness.startTimeoutSeconds !== undefined) {
-      return readiness.startTimeoutSeconds * 1000;
-    }
-
-    return launchTimeoutMs(
-      desired.model.sizeBytes,
-      this.configService.instanceStartTimeoutBaseMs,
-      this.configService.instanceStartTimeoutPerGibMs
-    );
-  }
-
-  /** A server that predates resolving the image sends null where a document clears it. */
-  private imageOf(desired: DesiredInstance, definition: BackendDefinition): string {
-    const image = desired.image ?? resolveImage(definition, desired.configuration, desired.pins);
-
-    if (image === null) {
-      throw new Error(
-        `The ${definition.id} backend has no ${imageVariantOf(desired.pins)} image, and the server named none`
-      );
-    }
-
-    return image;
-  }
-
-  private graceSecondsOf(container: IInstanceContainer): number {
-    const backend = readBackend(container.labels);
-
-    return backend === null ? 0 : backendFor(backend).definition.container.stopGraceSeconds;
   }
 
   /** Where the agent probes the backend. Nothing outside this node's agent can reach it. */
@@ -431,19 +387,13 @@ export class InstanceRuntimeService implements OnModuleInit {
     return { host, port: adoption.port };
   }
 
-  /**
-   * Every file of the weights, the one the server named first. Inside the container a split set takes the names
-   * llama.cpp derives shards 2 to N by, whatever case it was scanned in and wherever its links resolve.
-   */
-  private async resolveWeights(weightsPath: string, definition: BackendDefinition): Promise<IModelWeights[]> {
-    const modelMount = definition.modelMount;
+  /** The weights the server named, and the rest of a split set in order, each resolved to its real path. */
+  private async resolveWeights(weightsPath: string): Promise<IHostWeights> {
     const firstName = basename(weightsPath);
     const shardName = this.shardGrouperService.parseName(firstName, GGUF_SUFFIX);
 
     if (shardName === null || shardName.total === 1) {
-      const hostPath = await this.resolveScanned(weightsPath);
-
-      return [{ hostPath, containerPath: posix.join(modelMount, definition.weightsName ?? basename(hostPath)) }];
+      return { hostPath: await this.resolveScanned(weightsPath) };
     }
 
     if (shardName.index !== 1) {
@@ -452,33 +402,28 @@ export class InstanceRuntimeService implements OnModuleInit {
       );
     }
 
-    const files: IModelWeights[] = [];
+    const hostPaths: string[] = [];
 
     // In order, so a set missing several shards names the first of them.
     for (let index = 1; index <= shardName.total; index += 1) {
-      const hostPath = await this.resolveScanned(
-        join(dirname(weightsPath), this.shardGrouperService.siblingName(firstName, GGUF_SUFFIX, index))
+      hostPaths.push(
+        await this.resolveScanned(
+          join(dirname(weightsPath), this.shardGrouperService.siblingName(firstName, GGUF_SUFFIX, index))
+        )
       );
-      const containerName = this.shardGrouperService.memberName({ ...shardName, index }, GGUF_SUFFIX);
-
-      files.push({ hostPath, containerPath: posix.join(modelMount, containerName) });
     }
 
-    return files;
+    const [hostPath, ...rest] = hostPaths;
+
+    return { hostPath, set: { base: shardName.base, rest } };
   }
 
   /** Each runs through the same scan-root check as the weights, so a fingerprint from the wire widens nothing. */
-  private async resolveCompanions(desired: DesiredInstance, modelMount: string): Promise<IModelCompanion[]> {
-    const companions: IModelCompanion[] = [];
+  private async resolveCompanions(desired: DesiredInstance): Promise<IHostCompanion[]> {
+    const companions: IHostCompanion[] = [];
 
     for (const companion of desired.companionPaths ?? []) {
-      const hostPath = await this.resolveScanned(companion.path);
-
-      companions.push({
-        field: companion.field,
-        hostPath,
-        containerPath: this.companionPathOf(modelMount, companion.field, hostPath),
-      });
+      companions.push({ field: companion.field, hostPath: await this.resolveScanned(companion.path) });
     }
 
     return companions;
@@ -502,11 +447,6 @@ export class InstanceRuntimeService implements OnModuleInit {
     }
 
     return resolved;
-  }
-
-  /** A directory per field, so a companion sharing the weights' basename still lands somewhere of its own. */
-  private companionPathOf(modelMount: string, field: string, hostPath: string): string {
-    return posix.join(modelMount, field, basename(hostPath));
   }
 
   private trim(message: string | null): string | null {

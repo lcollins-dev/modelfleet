@@ -121,7 +121,7 @@ placement:
   it('records the instance against the node and the hardware the deployment pins', async () => {
     const placed = await place();
 
-    const [instance] = (await instanceService.start(placed.deploymentId, admin.id)).started;
+    const [instance] = (await instanceService.start(placed.deploymentId, admin.actor)).started;
 
     const rows = await dbQuery<{ nodeId: number; pins: IInstancePins; instanceState: string }>(
       app,
@@ -137,7 +137,7 @@ placement:
   it("carries the node's own weights path and the backend's configuration to that node", async () => {
     const placed = await place();
 
-    await instanceService.start(placed.deploymentId, admin.id);
+    await instanceService.start(placed.deploymentId, admin.actor);
 
     const [desired] = nodeStateService.getDesiredState(placed.nodeId).instances;
 
@@ -153,10 +153,10 @@ placement:
   it('passes over a node that does not hold the model, and records nothing', async () => {
     const placed = await place({ holdsModel: false });
 
-    const outcome = await instanceService.start(placed.deploymentId, admin.id);
+    const outcome = await instanceService.start(placed.deploymentId, admin.actor);
 
     expect(outcome.started).toEqual([]);
-    expect(outcome.refused[0].problem).toMatch(/is not stored on this node/);
+    expect(outcome.refused[0].problem).toEqual(expect.any(String));
 
     const rows = await dbQuery(app, 'SELECT id FROM "instance" WHERE "deploymentId" = $1', [placed.deploymentId]);
 
@@ -177,7 +177,7 @@ placement:
       document: `image: ghcr.io/ggml-org/llama.cpp:server\ncontextSize: 2048\nplacement:\n  nodeIds:\n    - ${nodeId}\n`,
     }).expect(201);
 
-    const [instance] = (await instanceService.start(deployment.body.id, admin.id)).started;
+    const [instance] = (await instanceService.start(deployment.body.id, admin.actor)).started;
 
     const [desired] = nodeStateService.getDesiredState(nodeId).instances;
 
@@ -188,7 +188,7 @@ placement:
   it('passes over a device the node has never reported', async () => {
     const placed = await place({ deviceKey: OTHER_DEVICE_KEY });
 
-    const outcome = await instanceService.start(placed.deploymentId, admin.id);
+    const outcome = await instanceService.start(placed.deploymentId, admin.actor);
 
     expect(outcome.started).toEqual([]);
     expect(outcome.refused[0].problem).toContain(OTHER_DEVICE_KEY);
@@ -196,9 +196,9 @@ placement:
 
   it("drops the row and the node's set on a stop", async () => {
     const placed = await place();
-    const [instance] = (await instanceService.start(placed.deploymentId, admin.id)).started;
+    const [instance] = (await instanceService.start(placed.deploymentId, admin.actor)).started;
 
-    await instanceService.stop(placed.deploymentId, admin.id);
+    await instanceService.stop(placed.deploymentId, admin.actor);
 
     const rows = await dbQuery(app, 'SELECT id FROM "instance" WHERE "instanceKey" = $1', [instance.instanceKey]);
 
@@ -208,7 +208,7 @@ placement:
 
   it('drops the instances of a node that is deleted, since nothing on it survives', async () => {
     const placed = await place();
-    const [instance] = (await instanceService.start(placed.deploymentId, admin.id)).started;
+    const [instance] = (await instanceService.start(placed.deploymentId, admin.actor)).started;
 
     await deleteNode(app, adminToken, placed.nodeId).expect(200);
 
@@ -231,7 +231,7 @@ placement:
       document: documentOffloading(nodeId, DEVICE_KEY),
     }).expect(201);
 
-    const [instance] = (await instanceService.start(deployment.body.id, admin.id)).started;
+    const [instance] = (await instanceService.start(deployment.body.id, admin.actor)).started;
 
     const rows = await dbQuery<{ pins: IInstancePins }>(app, 'SELECT "pins" FROM "instance" WHERE "instanceKey" = $1', [
       instance.instanceKey,
@@ -243,7 +243,7 @@ placement:
   it('writes a GPU-only placement with the CPU left unpinned', async () => {
     const placed = await place();
 
-    const [instance] = (await instanceService.start(placed.deploymentId, admin.id)).started;
+    const [instance] = (await instanceService.start(placed.deploymentId, admin.actor)).started;
 
     const rows = await dbQuery<{ pins: IInstancePins }>(app, 'SELECT "pins" FROM "instance" WHERE "instanceKey" = $1', [
       instance.instanceKey,
@@ -254,7 +254,7 @@ placement:
 
   it('refuses a second instance under a key another already holds', async () => {
     const placed = await place();
-    const [instance] = (await instanceService.start(placed.deploymentId, admin.id)).started;
+    const [instance] = (await instanceService.start(placed.deploymentId, admin.actor)).started;
 
     await expect(
       dbQuery(

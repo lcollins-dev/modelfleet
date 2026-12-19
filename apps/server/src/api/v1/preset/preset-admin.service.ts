@@ -10,12 +10,14 @@ import {
   PresetListRequestDto,
   PresetListResponseDto,
   UpdatePresetRequestDto,
+  EventPartyType,
 } from '@libs/dto';
 
 import { Preset } from '@/core/preset/entities/preset.entity';
 
 import { ConfigService } from '@/config/config.service';
 import { DeploymentService } from '@/core/deployment/deployment.service';
+import { IEventActor } from '@/core/event/event.service';
 import { PresetService } from '@/core/preset/preset.service';
 
 @Injectable()
@@ -80,7 +82,7 @@ export class PresetAdminService {
         backend: createPresetRequest.backend,
         document: createPresetRequest.document,
       },
-      actorId
+      this.userActor(actorId)
     );
 
     return { id: preset.id };
@@ -94,12 +96,12 @@ export class PresetAdminService {
         description: updatePresetRequest.description,
         document: updatePresetRequest.document,
       },
-      actorId
+      this.userActor(actorId)
     );
   }
 
   deletePreset(presetId: number, actorId: number): Promise<void> {
-    return this.presetService.remove(presetId, actorId);
+    return this.presetService.remove(presetId, this.userActor(actorId));
   }
 
   private getIListPreset(preset: Preset, deployments: number): ListPresetDto {
@@ -111,5 +113,9 @@ export class PresetAdminService {
       deployments,
       createdDate: preset.createdDate,
     };
+  }
+
+  private userActor(userId: number): IEventActor {
+    return { actorType: EventPartyType.USER, actorId: `${userId}` };
   }
 }

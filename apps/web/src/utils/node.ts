@@ -22,7 +22,16 @@ const TONES: Record<NodeState, NodeStateTone> = {
   [NodeState.DISABLED]: 'error',
 };
 
+const UNAVAILABLE_REASONS: Record<Exclude<NodeState, NodeState.ONLINE>, string> = {
+  [NodeState.REGISTERED]: 'The agent on this node has not connected yet',
+  [NodeState.OFFLINE]: 'This node is offline',
+  [NodeState.DISABLED]: 'This node is disabled',
+};
+
 export const formatNodeState = (state: NodeState): string => LABELS[state];
+
+export const nodeUnavailableReason = (state: NodeState): string | null =>
+  state === NodeState.ONLINE ? null : UNAVAILABLE_REASONS[state];
 
 export const nodeStateTone = (state: NodeState): NodeStateTone => TONES[state];
 

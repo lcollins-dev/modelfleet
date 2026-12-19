@@ -2,7 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BackendOperation, StreamDialect } from '@libs/backends';
-import { BackendError, ChatCompletionRequest } from '@libs/backends/openai';
+import { OpenAiError, ChatCompletionRequest } from '@libs/backends/openai';
 
 import { InferenceRequestService } from './inference-request.service';
 import {
@@ -13,7 +13,7 @@ import {
 
 import { OpenAiHttpException } from '../errors/openai-http.exception';
 
-const bodyOf = (error: unknown): BackendError => (error as OpenAiHttpException).getResponse() as BackendError;
+const bodyOf = (error: unknown): OpenAiError => (error as OpenAiHttpException).getResponse() as OpenAiError;
 
 const statusOf = (error: unknown): number => (error as OpenAiHttpException).getStatus();
 
@@ -130,6 +130,19 @@ describe('InferenceRequestService', () => {
     expect(statusOf(thrown)).toBe(HttpStatus.NOT_FOUND);
     expect(bodyOf(thrown).error.code).toBe('unsupported_operation');
     expect(bodyOf(thrown).error.message).toBe("The model 'chat-8b' does not support embeddings.");
+  });
+
+  it('refuses a misconfigured deployment as unavailable, without saying why', async () => {
+    deploymentResolverService.resolve.mockResolvedValue({ resolved: null, refusal: ResolutionRefusal.MISCONFIGURED });
+
+    const thrown = await refusalFrom(() => inferenceRequestService.resolve('qwen-8b', BackendOperation.EMBEDDINGS));
+
+    expect(statusOf(thrown)).toBe(HttpStatus.SERVICE_UNAVAILABLE);
+    expect(bodyOf(thrown).error).toMatchObject({
+      type: 'server_error',
+      code: 'deployment_misconfigured',
+      message: "The model 'qwen-8b' is misconfigured and cannot serve requests. An admin must fix its deployment.",
+    });
   });
 
   it('refuses a response_format the operation does not accept, naming what it does', () => {

@@ -56,7 +56,7 @@ export class DeploymentActionsService {
     const failed = instances.filter(instance => instance.instanceState === InstanceState.FAILED);
 
     await this.instanceService.takeDown(failed, {
-      actorId: null,
+      actor: null,
       reason: InstanceChangeReason.INSTANCE_FAILED,
       note: REPLACING_FAILED_NOTE,
     });
@@ -85,11 +85,11 @@ export class DeploymentActionsService {
 
   private startChange(always: boolean, restarting: boolean): IInstanceChange {
     if (restarting) {
-      return { actorId: null, reason: InstanceChangeReason.SETTINGS_CHANGED, note: RESTARTED_NOTE };
+      return { actor: null, reason: InstanceChangeReason.SETTINGS_CHANGED, note: RESTARTED_NOTE };
     }
 
     return {
-      actorId: null,
+      actor: null,
       reason: always ? InstanceChangeReason.ALWAYS_POLICY : InstanceChangeReason.ON_REQUEST,
       note: always ? KEEPING_RESIDENT_NOTE : SERVE_REQUEST_NOTE,
     };
@@ -112,7 +112,7 @@ export class DeploymentActionsService {
 
   async stopIdle(instances: Instance[], idleForMs: number): Promise<void> {
     await this.instanceService.takeDown(instances, {
-      actorId: null,
+      actor: null,
       reason: InstanceChangeReason.IDLE_TIMEOUT,
       note: ` after ${ms(idleForMs)} idle`,
     });
@@ -120,7 +120,7 @@ export class DeploymentActionsService {
 
   async stopDisabled(instances: Instance[]): Promise<void> {
     await this.instanceService.takeDown(instances, {
-      actorId: null,
+      actor: null,
       reason: InstanceChangeReason.DEPLOYMENT_DISABLED,
       note: DISABLED_NOTE,
     });
@@ -128,7 +128,7 @@ export class DeploymentActionsService {
 
   async stopForRestart(instance: Instance): Promise<void> {
     await this.instanceService.takeDown([instance], {
-      actorId: null,
+      actor: null,
       reason: InstanceChangeReason.SETTINGS_CHANGED,
       note: RESTARTING_NOTE,
     });

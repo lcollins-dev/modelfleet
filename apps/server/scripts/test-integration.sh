@@ -29,7 +29,13 @@ echo ""
 echo "Running server integration suite against ${TYPEORM_DATABASE} on ${TYPEORM_HOST}:${TYPEORM_PORT}"
 echo ""
 
-INTEGRATION_SERIAL=0 npx vitest run --config vitest.integration.config.ts
+# Both passes run even when the first fails, so one run reports every failure, and the script
+# exits non-zero when either pass failed.
+status=0
+
+INTEGRATION_SERIAL=0 npx vitest run --config vitest.integration.config.ts || status=1
 
 # Serial specs own their app, so they get a second process-isolated pass.
-INTEGRATION_SERIAL=1 npx vitest run --config vitest.integration.config.ts --passWithNoTests
+INTEGRATION_SERIAL=1 npx vitest run --config vitest.integration.config.ts --passWithNoTests || status=1
+
+exit "$status"

@@ -123,7 +123,7 @@ export class InstanceEvictionService {
 
     try {
       await this.instanceService.takeDown([instance], {
-        actorId: null,
+        actor: null,
         reason: InstanceChangeReason.EVICTED,
         note: ` to make room for **${requester.name}** after ${ms(victim.idleMs)} idle`,
         detail: {

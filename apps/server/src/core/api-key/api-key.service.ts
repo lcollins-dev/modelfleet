@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, In, IsNull, Not, Repository } from 'typeorm';
 import { Transactional } from 'typeorm-transactional';
 
-import { ApiKeyListStatus, EventPartyType, EventSeverity, EventType } from '@libs/dto';
+import { ApiKeyListStatus, ApiKeyType, EventPartyType, EventSeverity, EventType, UserRoleId } from '@libs/dto';
 
 import { ApiKey } from './entities/api-key.entity';
 
@@ -14,6 +14,8 @@ import { ApiKeyTokenService } from './api-key-token.service';
 const API_KEY_MISSING_MESSAGE = 'This API key does not exist';
 const API_KEY_NAME_EMPTY_MESSAGE = 'Enter a name for this API key';
 const API_KEY_REVOKED_MESSAGE = 'This API key has already been revoked';
+
+const BEARER_PREFIX = 'Bearer ';
 
 /** The stamp is coarse: a busy key would otherwise write on every inference request. */
 const LAST_USED_STAMP_INTERVAL_MS = 60_000;
@@ -27,6 +29,13 @@ export interface IApiKeyCounts {
   total: number;
   active: number;
   revoked: number;
+}
+
+export interface IApiKeyRequirement {
+  types: readonly ApiKeyType[];
+
+  /** Read from the owner's current roles on every verification, so a demotion takes effect at once. */
+  ownerRole?: UserRoleId;
 }
 
 export interface IIssuedApiKey {
@@ -46,7 +55,7 @@ export class ApiKeyService {
   ) {}
 
   @Transactional()
-  async issue(name: string, ownerId: number): Promise<IIssuedApiKey> {
+  async issue(name: string, type: ApiKeyType, ownerId: number): Promise<IIssuedApiKey> {
     name = name.trim();
 
     if (name.length === 0) {
@@ -56,7 +65,7 @@ export class ApiKeyService {
     const owner = await this.userService.findWithThrow(ownerId);
     const { keyId, secretHash, token } = this.apiKeyTokenService.issue();
 
-    const apiKey = new ApiKey({ keyId, name, secretHash, userId: owner.id });
+    const apiKey = new ApiKey({ keyId, name, type, secretHash, userId: owner.id });
     await this.apiKeyRepository.insert(apiKey);
 
     await this.eventService.recordEvent(EventType.API_KEY_CREATED, EventSeverity.INFO, {
@@ -65,7 +74,7 @@ export class ApiKeyService {
       subjectType: EventPartyType.API_KEY,
       subjectId: `${apiKey.id}`,
       message: `Created API key **${apiKey.name}**`,
-      detail: { name: apiKey.name, keyId: apiKey.keyId, ownerName: owner.name },
+      detail: { name: apiKey.name, keyId: apiKey.keyId, ownerName: owner.name, type: apiKey.type },
     });
 
     return { apiKey, token };
@@ -156,13 +165,28 @@ export class ApiKeyService {
     });
   }
 
+  /** A header without one Bearer token is refused like any other bad key. */
+  async verifyAuthorization(
+    header: string | string[] | undefined,
+    requirement: IApiKeyRequirement
+  ): Promise<ApiKey | null> {
+    const token = this.bearerTokenOf(header);
+
+    if (token === null) {
+      return null;
+    }
+
+    return this.verify(token, requirement);
+  }
+
   /**
    * Answers null for every refusal alike - a malformed token, an unknown identifier, a wrong secret,
-   * a revoked key and a disabled owner - so a caller cannot tell them apart.
+   * a revoked key, a disabled owner, a key of another type and an owner without the required role -
+   * so a caller cannot tell them apart.
    *
    * Stamps `lastUsedDate` on success, at most once per `LAST_USED_STAMP_INTERVAL_MS`.
    */
-  async verify(token: string): Promise<ApiKey | null> {
+  async verify(token: string, requirement: IApiKeyRequirement): Promise<ApiKey | null> {
     const presented = this.apiKeyTokenService.parse(token);
 
     if (!presented) {
@@ -171,7 +195,7 @@ export class ApiKeyService {
 
     const apiKey = await this.apiKeyRepository.findOne({
       where: { keyId: presented.keyId },
-      relations: { user: true },
+      relations: { user: { userUserRoles: requirement.ownerRole !== undefined } },
     });
 
     if (!apiKey || !this.apiKeyTokenService.matches(presented.secret, apiKey.secretHash)) {
@@ -182,9 +206,31 @@ export class ApiKeyService {
       return null;
     }
 
+    if (!requirement.types.includes(apiKey.type) || !this.ownerHolds(apiKey, requirement.ownerRole)) {
+      return null;
+    }
+
     await this.stampLastUsed(apiKey);
 
     return apiKey;
+  }
+
+  private bearerTokenOf(header: string | string[] | undefined): string | null {
+    if (typeof header !== 'string' || !header.startsWith(BEARER_PREFIX)) {
+      return null;
+    }
+
+    const token = header.slice(BEARER_PREFIX.length).trim();
+
+    return token.length > 0 ? token : null;
+  }
+
+  private ownerHolds(apiKey: ApiKey, role: UserRoleId | undefined): boolean {
+    if (role === undefined) {
+      return true;
+    }
+
+    return (apiKey.user?.userUserRoles ?? []).some(userUserRole => userUserRole.userRoleId === role);
   }
 
   private async stampLastUsed(apiKey: ApiKey): Promise<void> {
